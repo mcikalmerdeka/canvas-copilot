@@ -112,7 +112,7 @@ Follow the exemplar format above. Output only the finished prompt."""
 
 # Edit results render/download through the same result UI as the three formats;
 # this stand-in carries the rendering flags the UI needs (no format selection).
-EDIT_RESULT_META = {"id": "edit", "is_json": False}
+EDIT_RESULT_META = {"id": "edit", "label": "Image-edit prompt", "is_json": False}
 
 IMAGE_USER_TEXT = (
     "Attached is one image. Study it closely — subject, framing, wardrobe, environment, "
@@ -228,6 +228,24 @@ def extract_output_text(response) -> str:
     return getattr(response, "output_text", None) or ""
 
 
+def call_model(client, system_prompt: str, user_content: str | list[dict]) -> str:
+    """Run one Responses call with the app's model config and clean the output.
+
+    Kept public so the refinement pipeline can reuse the exact same model,
+    reasoning effort, token budget, and code-fence handling.
+    """
+    response = client.responses.create(
+        model=MODEL,
+        reasoning={"effort": REASONING_EFFORT},
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        input=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+    )
+    return strip_code_fences(extract_output_text(response))
+
+
 def generate_prompt(
     client,
     capability: str,
@@ -256,28 +274,20 @@ def generate_prompt(
         format_id or "-",
     )
     start_time = time.perf_counter()
-    response = client.responses.create(
-        model=MODEL,
-        reasoning={"effort": REASONING_EFFORT},
-        max_output_tokens=MAX_OUTPUT_TOKENS,
-        input=[
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": build_user_content(
-                    capability,
-                    raw_prompt=raw_prompt,
-                    image_bytes=image_bytes,
-                    image_mime=image_mime,
-                    extra_direction=extra_direction,
-                    edit_request=edit_request,
-                    image_url=image_url,
-                    guided_brief=guided_brief,
-                ),
-            },
-        ],
+    finished = call_model(
+        client,
+        system_prompt,
+        build_user_content(
+            capability,
+            raw_prompt=raw_prompt,
+            image_bytes=image_bytes,
+            image_mime=image_mime,
+            extra_direction=extra_direction,
+            edit_request=edit_request,
+            image_url=image_url,
+            guided_brief=guided_brief,
+        ),
     )
-    finished = strip_code_fences(extract_output_text(response))
     logger.info(
         "Prompt finished: %d characters in %.1fs",
         len(finished),

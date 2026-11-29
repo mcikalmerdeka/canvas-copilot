@@ -14,6 +14,7 @@ import streamlit as st
 from canvas_copilot import ui
 from canvas_copilot.modes import prompt_catalog as catalog
 from canvas_copilot.modes import prompt_generation as pg
+from canvas_copilot.modes import prompt_refine_view
 from canvas_copilot.modes.prompt_formats import (
     PROMPT_FORMATS,
     get_format,
@@ -334,6 +335,7 @@ def _render_builder(fmt_id: str) -> tuple[str, str, str, str, bool]:
                 type="primary",
                 icon=":material/auto_awesome:",
                 width="stretch",
+                key="pb_generate",
             )
 
     return base_prompt, subject, subject_type, brief, submitted
@@ -554,6 +556,17 @@ def _handle_generate(
             }
         else:
             st.session_state.pop("pg_result_image", None)
+
+        # A new result invalidates the refinement session built from the old one.
+        for key in (
+            "pg_refine_active",
+            "pg_refine_versions",
+            "pg_refine_messages",
+            "pg_refine_error",
+            "pg_refine_image_url",
+            "pg_refine_form_state",
+        ):
+            st.session_state.pop(key, None)
     except Exception as exc:  # noqa: BLE001 — surface any API/SDK failure in the UI
         logger.error("Prompt generation failed: %s", exc)
         st.error(f"Prompt generation failed: {exc}")
@@ -598,7 +611,11 @@ def _render_result(capability: str, fmt: dict[str, object]) -> None:
         with st.expander("Brief used"):
             st.code(st.session_state["pg_brief"], language="text", wrap_lines=True)
 
-    download_column, handoff_column = st.columns(2)
+    versions = st.session_state.get("pg_refine_versions") or []
+    if len(versions) > 1:
+        st.caption(f"Refined · {len(versions) - 1} revision(s)")
+
+    download_column, handoff_column, refine_column = st.columns(3)
     with download_column:
         st.download_button(
             "Download prompt",
@@ -620,6 +637,14 @@ def _render_result(capability: str, fmt: dict[str, object]) -> None:
             if handoff_image:
                 st.session_state["pending_handoff_image"] = handoff_image
             st.rerun()
+    with refine_column:
+        if st.button(
+            "Refine prompt",
+            icon=":material/edit_square:",
+            width="stretch",
+        ):
+            prompt_refine_view.start()
+            st.rerun()
 
 
 # ---------------------------------------------------------------------------
@@ -628,6 +653,7 @@ def _render_result(capability: str, fmt: dict[str, object]) -> None:
 
 def render_mode(ctx: pr.ProviderContext) -> None:
     """Render the Prompt Generation workspace for the active provider."""
+    refining = False
     control_columns = st.columns([2.3, 1], gap="large")
     with control_columns[0]:
         if "pg_capability" not in st.session_state:
@@ -640,6 +666,18 @@ def render_mode(ctx: pr.ProviderContext) -> None:
             wrap=True,
         )
         capability = capability or pg.CAPABILITY_BUILDER
+
+        # A stale workspace (no result, or a result from another capability)
+        # must never render against the wrong prompt.
+        active = bool(st.session_state.get("pg_refine_active"))
+        refining = (
+            active
+            and bool(st.session_state.get("pg_result"))
+            and st.session_state.get("pg_result_capability") == capability
+        )
+        if active and not refining:
+            st.session_state["pg_refine_active"] = False
+
     with control_columns[1]:
         if capability == pg.CAPABILITY_EDIT:
             st.caption("Image-edit prompts use their own dedicated structure.")
@@ -651,10 +689,21 @@ def render_mode(ctx: pr.ProviderContext) -> None:
                 FORMAT_LABELS,
                 format_func=SHORT_FORMAT.get,
                 key="pg_format",
+                disabled=refining,
             )
             fmt_id = label_to_id(format_label)
             fmt = get_format(fmt_id)
-            st.caption(FORMAT_CAPTION.get(capability, ""))
+            st.caption(
+                "Format is locked while refining."
+                if refining
+                else FORMAT_CAPTION.get(capability, "")
+            )
+
+    if refining:
+        prompt_refine_view.render(ctx)
+        return
+
+    prompt_refine_view.restore_form_state()
 
     if capability == pg.CAPABILITY_BUILDER:
         base_prompt, subject, subject_type, brief, submitted = _render_builder(fmt_id)
