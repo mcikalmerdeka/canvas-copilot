@@ -1,15 +1,12 @@
-"""Tests for Image Generation logic across both providers.
+"""Tests for Image Generation logic on Evolink.
 
-OpenAI keeps the sync multipart flow; Evolink runs on its async task API
-(fake module functions here, so no network happens) — these tests pin the
-composition: uploads → payload → poll → downloads, and the per-provider
-option menus.
+Evolink runs on its async task API (fake module functions here, so no network
+happens) — these tests pin the composition: uploads → payload → poll →
+downloads, and the per-model option menus.
 """
 
 from __future__ import annotations
 
-import base64
-import io
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,14 +71,6 @@ class TestCollectInputRecords:
         assert records[0]["mime"] == "image/png"
 
 
-class TestToNamedBuffer:
-    def test_wraps_record_bytes_as_a_named_buffer(self) -> None:
-        buffer = ig.to_named_buffer({"bytes": b"abc", "mime": "image/png", "name": "a.png"})
-        assert isinstance(buffer, io.BytesIO)
-        assert buffer.getvalue() == b"abc"
-        assert buffer.name == "a.png"
-
-
 class TestValidateReferenceCount:
     def test_within_cap_is_accepted(self) -> None:
         spec = mr.EVOLINK_MODELS["gemini-nano-banana-2.1"]
@@ -131,7 +120,7 @@ class TestGenerateImagesEvolink:
             ev, "poll_task",
             lambda fetch_task, task_id, **kwargs: COMPLETED_TASK,
         )
-        images = ig.generate_images_evolink(
+        images = ig.generate_images(
             "ek-key",
             spec,
             "a quiet harbor",
@@ -254,6 +243,18 @@ class TestGenerateImagesEvolink:
         assert payload["size"] == "16:9"
         assert payload["quality"] == "2K"
 
+    def test_nanobanana3_sends_its_8k_quality_and_supported_fields(self, monkeypatch) -> None:
+        images, details = self._run(
+            monkeypatch, model_id="gemini-nano-banana-3", size="16:9", quality="8K", n=None, output_format=None,
+        )
+        payload = details["create_calls"][0]["args"][1]
+        assert payload["model"] == "gemini-nano-banana-3"
+        assert payload["size"] == "16:9"
+        assert payload["quality"] == "8K"
+        assert "n" not in payload
+        assert "output_format" not in payload
+        assert "resolution" not in payload
+
     def test_qwen_sends_negative_prompt_and_n(self, monkeypatch) -> None:
         images, details = self._run(
             monkeypatch, model_id="qwen-image-3.0-pro", size="1:1", quality="1K", n=3,
@@ -289,7 +290,7 @@ class TestGenerateImagesEvolink:
     def test_midjourney_prompt_budget_is_enforced(self, monkeypatch) -> None:
         long_prompt = "water " * 500  # > 2048 chars
         try:
-            ig.generate_images_evolink(
+            ig.generate_images(
                 "ek-key", mr.EVOLINK_MODELS["mj-v8.2"], long_prompt, [],
                 size="16:9", quality="standard", n=None, output_format=None,
             )
@@ -309,7 +310,7 @@ class TestGenerateImagesEvolink:
         monkeypatch.setattr(ev, "fetch_task", lambda api_key, task_id: failed)
         monkeypatch.setattr(ev, "poll_task", lambda fetch_task, task_id, **kwargs: failed)
         try:
-            ig.generate_images_evolink(
+            ig.generate_images(
                 "ek-key", mr.EVOLINK_MODELS["gpt-image-2.5-sunburst"], "p", [],
                 size="auto", quality="low", n=1, output_format="png",
             )
@@ -325,7 +326,7 @@ class TestGenerateImagesEvolink:
         monkeypatch.setattr(ev, "fetch_task", lambda api_key, task_id: empty)
         monkeypatch.setattr(ev, "poll_task", lambda fetch_task, task_id, **kwargs: empty)
         try:
-            ig.generate_images_evolink(
+            ig.generate_images(
                 "ek-key", mr.EVOLINK_MODELS["gpt-image-2.5-sunburst"], "p", [],
                 size="auto", quality="low", n=1, output_format="png",
             )
@@ -362,10 +363,8 @@ class TestEvolinkModelMenus:
         from streamlit.testing.v1 import AppTest
 
         monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
-        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
         at = AppTest.from_file(str(self.APP_PATH))
         at.run(timeout=15)
-        at.radio(key="app_provider").set_value(providers.PROVIDER_EVOLINK).run()
         at.selectbox(key="ig_model_id").set_value(model_id).run()
         return at
 
@@ -394,57 +393,38 @@ class TestEvolinkModelMenus:
         assert self._selectbox(at, "Format").options == ["PNG", "JPEG", "WEBP"]
 
 
-class TestOpenAIModelOptions:
-    """The official-API dropdown offers 2.6 first, with 2.5 still selectable."""
-
-    def test_menu_lists_both_families_with_2_6_as_the_default(self) -> None:
-        assert ig.MODEL_OPTIONS == {
-            "gpt-image-2.6-sunburst": "GPT Sunburst 2.6",
-            "gpt-image-2.6-flare": "GPT Flare 2.6",
-            "gpt-image-2.5-sunburst": "GPT Sunburst 2.5",
-            "gpt-image-2.5-flare": "GPT Flare 2.5",
-        }
-
-
-class TestOpenAIGenerateFlow:
-    """OpenAI end-to-end flow via streamlit.testing — fake client, no network.
-
-    Regression: the generate path referenced a `moderation` variable that no
-    widget ever assigned, surfacing as "name 'moderation' is not defined".
-    """
+class TestEvolinkGenerateFlow:
+    """Evolink end-to-end flow via streamlit.testing — fake task API, no network."""
 
     APP_PATH = Path(__file__).resolve().parents[1] / "src" / "canvas_copilot" / "app.py"
 
-    def _run_generate(self, monkeypatch, generate_error=None) -> tuple[list[dict], object]:
-        """Render the app, fill the prompt, click Generate. Returns (call kwargs list, AppTest)."""
+    def _run_generate(
+        self, monkeypatch, create_error: Exception | None = None
+    ) -> tuple[list[dict], object]:
+        """Render the app, fill the prompt, click Generate. Returns (task calls, AppTest)."""
         from streamlit.testing.v1 import AppTest
 
         calls: list[dict] = []
+        completed = {
+            "id": "task-1",
+            "status": "completed",
+            "progress": 100,
+            "results": ["https://files.example/one.png"],
+        }
 
-        def fake_result() -> SimpleNamespace:
-            encoded = base64.b64encode(PNG_1X1).decode()
-            return SimpleNamespace(data=[SimpleNamespace(b64_json=encoded)])
+        def fake_create(api_key, payload):
+            if create_error:
+                raise create_error
+            calls.append({"api_key": api_key, "payload": payload})
+            return {"id": "task-1", "status": "pending"}
 
-        class _FakeImages:
-            def generate(self, **kwargs):
-                if generate_error:
-                    raise generate_error
-                calls.append(kwargs)
-                return fake_result()
+        monkeypatch.setattr(ev, "create_generation_task", fake_create)
+        monkeypatch.setattr(ev, "poll_task", lambda fetch_task, task_id, **kwargs: completed)
+        monkeypatch.setattr(ev, "download_image", lambda url: PNG_1X1)
 
-            def edit(self, **kwargs):
-                if generate_error:
-                    raise generate_error
-                calls.append(kwargs)
-                return fake_result()
-
-        fake_ctx = providers.ProviderContext(
-            provider_id=providers.PROVIDER_OPENAI,
-            api_key="test-key",
-            client=SimpleNamespace(images=_FakeImages()),
-        )
-        monkeypatch.setattr(providers, "build_context", lambda provider_id, api_key: fake_ctx)
-        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+        fake_ctx = providers.ProviderContext(api_key="test-key", client=SimpleNamespace())
+        monkeypatch.setattr(providers, "build_context", lambda api_key: fake_ctx)
+        monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
 
         at = AppTest.from_file(str(self.APP_PATH))
         at.run(timeout=15)
@@ -458,16 +438,13 @@ class TestOpenAIGenerateFlow:
         assert not at.error
         assert at.session_state["last_images"] == [PNG_1X1]
 
-    def test_generate_payload_carries_the_moderation_value(self, monkeypatch) -> None:
+    def test_generate_payload_carries_the_selected_evolink_model(self, monkeypatch) -> None:
         calls, _ = self._run_generate(monkeypatch)
-        assert calls and calls[0]["moderation"] == "auto"
-
-    def test_generate_defaults_to_gpt_image_2_6_sunburst(self, monkeypatch) -> None:
-        calls, _ = self._run_generate(monkeypatch)
-        assert calls and calls[0]["model"] == "gpt-image-2.6-sunburst"
+        assert calls and calls[0]["api_key"] == "test-key"
+        assert calls[0]["payload"]["model"] == "gpt-image-2.6-sunburst"
 
     def test_generation_milestones_are_logged(self, monkeypatch, caplog) -> None:
-        """Started/finished lines reach the terminal log for the OpenAI flow."""
+        """Started/finished lines reach the terminal log for the Evolink flow."""
         with caplog.at_level(logging.INFO, logger="canvas_copilot.modes.image_generation"):
             calls, at = self._run_generate(monkeypatch)
         messages = [
@@ -481,7 +458,7 @@ class TestOpenAIGenerateFlow:
     def test_generation_failure_is_logged(self, monkeypatch, caplog) -> None:
         """A failed request is logged as an error, matching what the UI shows."""
         with caplog.at_level(logging.ERROR, logger="canvas_copilot.modes.image_generation"):
-            calls, at = self._run_generate(monkeypatch, generate_error=RuntimeError("boom"))
+            calls, at = self._run_generate(monkeypatch, create_error=RuntimeError("boom"))
         assert at.error
         messages = [
             rec.getMessage()

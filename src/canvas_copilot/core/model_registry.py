@@ -6,9 +6,10 @@ menus and validates its request from this spec, so the UI automatically adapts
 when a model is added or its schema changes:
 
 - every model shares `POST /v1/images/generations` + task polling, but
-- `quality` means resolution tiers (1K/2K/4K) on Nano Banana / Qwen, token
-  tiers (low…max) on GPT Image 2.6 / 2.5, and 1K/1.5K/2K on Seedream 5.5;
-  MiniMax H3 Image has no `quality` field at all. Grok adds a separate
+- `quality` means resolution tiers on Nano Banana / Qwen (1K/2K/4K, plus 8K
+  on Nano Banana 3), token tiers (low…max) on GPT Image 2.6 / 2.5, and
+  1K/1.5K/2K on Seedream 5.5; MiniMax H3 Image has no `quality` field at
+  all. Grok adds a separate
   `resolution` param, GPT Image 2.6 and MiniMax H3 Image take a separate
   1K/2K/4K `resolution` param, Midjourney takes its aspect ratio inside the
   prompt (`--ar`) and its reference images as URLs prepended to the prompt
@@ -115,6 +116,10 @@ _RESOLUTION_TIERS: tuple[Option, ...] = (("1K", "1K (~1 MP)"), ("2K", "2K (~4 MP
 _NANO_QUALITY: tuple[Option, ...] = (
     ("1K", "1K (~1 MP)"), ("2K", "2K (~4 MP)"), ("4K", "4K (~8.3 MP)"),
 )
+_NANO3_QUALITY: tuple[Option, ...] = (
+    ("1K", "1K (~1 MP)"), ("2K", "2K (~4 MP)"), ("4K", "4K (~8.3 MP)"),
+    ("8K", "8K (~33 MP)"),
+)
 _QWEN_QUALITY: tuple[Option, ...] = (("1K", "1K (~1 MP)"), ("2K", "2K (~4 MP)"))
 _MJ_QUALITY: tuple[Option, ...] = (("standard", "Standard"), ("hd", "HD (native 2K)"))
 _MJ_SPEED: tuple[Option, ...] = (("fast", "Fast (4 images)"), ("draft", "Draft (24 sketches)"))
@@ -172,6 +177,18 @@ EVOLINK_MODELS: dict[str, EvolinkModel] = {
         label="Nano Banana 2.1",
         size_options=_NANO_SIZES,
         quality_options=_NANO_QUALITY,
+        quality_default="2K",
+        max_reference_images=14,
+    ),
+    # Nano Banana 3 (released 2026-12-08): the same 14-ratio size schema as
+    # 2.1 plus an 8K tier. `n` and `output_format` are not in its schema;
+    # multiple images come back only when the prompt asks for layer splits
+    # or several cutouts.
+    "gemini-nano-banana-3": EvolinkModel(
+        model_id="gemini-nano-banana-3",
+        label="Nano Banana 3",
+        size_options=_NANO_SIZES,
+        quality_options=_NANO3_QUALITY,
         quality_default="2K",
         max_reference_images=14,
     ),

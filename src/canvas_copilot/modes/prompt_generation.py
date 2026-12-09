@@ -147,27 +147,14 @@ def build_guided_system_prompt(format_id: str) -> str:
     return f"{build_system_prompt(format_id)}\n\n{GUIDED_REQUIREMENTS}"
 
 
-def build_image_data_url(image_bytes: bytes, image_mime: str) -> str:
-    """Encode uploaded image bytes as a data URL for the Responses API."""
-    return ev.to_data_url(image_bytes, image_mime)
-
-
 def resolve_image_ref(ctx: pr.ProviderContext, image_bytes: bytes, image_mime: str, file_name: str) -> str:
-    """Return the `image_url` string the Responses `input_image` block needs.
-
-    OpenAI accepts an inline base64 data URL; Evolink requires a downloadable
-    public URL, so the bytes go through its file service first.
-    """
-    if ctx.is_evolink:
-        return ev.upload_image(ctx.api_key, image_bytes, image_mime, file_name)
-    return build_image_data_url(image_bytes, image_mime)
+    """Upload the bytes and return the downloadable URL `input_image` needs."""
+    return ev.upload_image(ctx.api_key, image_bytes, image_mime, file_name)
 
 
 def build_user_content(
     capability: str,
     raw_prompt: str | None = None,
-    image_bytes: bytes | None = None,
-    image_mime: str | None = None,
     extra_direction: str | None = None,
     edit_request: str | None = None,
     image_url: str | None = None,
@@ -175,24 +162,25 @@ def build_user_content(
 ) -> str | list[dict]:
     """Build the user message: plain text for upgrades, text + image for image-to-prompt and image-edit.
 
-    `image_url`, when given, is used verbatim (an already-uploaded Evolink file
-    URL or any other downloadable reference); `image_bytes` is otherwise
-    encoded as an inline base64 data URL.
+    `image_url` is the uploaded file URL the `input_image` block carries; image
+    capabilities require it because Evolink needs a downloadable URL.
     """
     if capability == PIPELINE_GUIDED:
         return GUIDED_USER_TEMPLATE.format(brief=(guided_brief or "").strip())
+    if capability in (PIPELINE_IMAGE, PIPELINE_EDIT) and not image_url:
+        raise ValueError("An uploaded image URL is required for image prompts.")
     if capability == PIPELINE_IMAGE:
         text = IMAGE_USER_TEXT
         if extra_direction:
             text += f"\n\nExtra direction from the user: {extra_direction.strip()}"
         return [
             {"type": "input_text", "text": text},
-            {"type": "input_image", "image_url": image_url or build_image_data_url(image_bytes or b"", image_mime or "image/png")},
+            {"type": "input_image", "image_url": image_url},
         ]
     if capability == PIPELINE_EDIT:
         return [
             {"type": "input_text", "text": EDIT_USER_TEMPLATE.format(edit_request=(edit_request or "").strip())},
-            {"type": "input_image", "image_url": image_url or build_image_data_url(image_bytes or b"", image_mime or "image/png")},
+            {"type": "input_image", "image_url": image_url},
         ]
     return UPGRADE_USER_TEMPLATE.format(raw_prompt=raw_prompt.strip())
 
@@ -251,8 +239,6 @@ def generate_prompt(
     capability: str,
     format_id: str | None = None,
     raw_prompt: str | None = None,
-    image_bytes: bytes | None = None,
-    image_mime: str | None = None,
     extra_direction: str | None = None,
     edit_request: str | None = None,
     image_url: str | None = None,
@@ -280,8 +266,6 @@ def generate_prompt(
         build_user_content(
             capability,
             raw_prompt=raw_prompt,
-            image_bytes=image_bytes,
-            image_mime=image_mime,
             extra_direction=extra_direction,
             edit_request=edit_request,
             image_url=image_url,

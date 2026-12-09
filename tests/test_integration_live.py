@@ -1,8 +1,8 @@
-"""Live OpenAI API smoke test for the Prompt Generation pipeline.
+"""Live Evolink API smoke test for the Prompt Generation pipeline.
 
-Runs a real (cheap) call to `gpt-6-luna` — skipped entirely when no API key is
-present so `pytest` stays green/offline by default. Deselect with
-`pytest -m "not integration"`.
+Runs a real (cheap) call to `gpt-6-luna` through Evolink's OpenAI-compatible
+gateway — skipped entirely when no API key is present so `pytest` stays
+green/offline by default. Deselect with `pytest -m "not integration"`.
 """
 
 from __future__ import annotations
@@ -20,16 +20,20 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 pytestmark = pytest.mark.integration
 
-if not os.getenv("OPENAI_API_KEY"):
-    pytest.skip("OPENAI_API_KEY not set — skipping live integration test", allow_module_level=True)
+if not os.getenv("EVOLINK_API_KEY"):
+    pytest.skip("EVOLINK_API_KEY not set — skipping live integration test", allow_module_level=True)
 
 from openai import OpenAI  # noqa: E402
 
 import canvas_copilot.modes.prompt_generation as pg  # noqa: E402
+import canvas_copilot.settings.providers as providers  # noqa: E402
 
 
 def test_live_upgrade_prompt_with_gpt_6_luna() -> None:
-    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    client = OpenAI(
+        api_key=os.getenv(providers.API_KEY_ENV_VAR),
+        base_url=providers.RESPONSES_BASE_URL,
+    )
     result = pg.generate_prompt(
         client,
         pg.PIPELINE_TEXT,

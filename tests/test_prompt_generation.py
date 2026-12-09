@@ -6,7 +6,6 @@ exact payload the app sends to `gpt-6-luna` and how responses are cleaned up.
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
 from types import SimpleNamespace
@@ -95,33 +94,36 @@ class TestMessageBuilding:
 
     def test_image_user_message_carries_input_image_part(self) -> None:
         client = RecordingClient()
-        image_bytes = b"\x89PNG fake bytes"
-        pg.generate_prompt(client, "image", "format_2", image_bytes=image_bytes, image_mime="image/png")
+        pg.generate_prompt(
+            client,
+            "image",
+            "format_2",
+            image_url="https://files.evolink.ai/u/photo.jpg",
+        )
         parts = client.responses.calls[0]["input"][1]["content"]
         assert parts[0]["type"] == "input_text"
-        expected_url = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
-        assert parts[1]["type"] == "input_image"
-        assert parts[1]["image_url"] == expected_url
+        assert parts[1] == {
+            "type": "input_image",
+            "image_url": "https://files.evolink.ai/u/photo.jpg",
+        }
 
     def test_edit_user_message_carries_request_and_image_part(self) -> None:
-        image_bytes = b"\x89PNG fake bytes"
         parts = pg.build_user_content(
             pg.PIPELINE_EDIT,
-            image_bytes=image_bytes,
-            image_mime="image/png",
+            image_url="https://files.evolink.ai/u/source.png",
             edit_request="remove the QR code and all text",
         )
         assert parts[0]["type"] == "input_text"
         assert "remove the QR code and all text" in parts[0]["text"]
-        expected_url = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
-        assert parts[1]["type"] == "input_image"
-        assert parts[1]["image_url"] == expected_url
+        assert parts[1] == {
+            "type": "input_image",
+            "image_url": "https://files.evolink.ai/u/source.png",
+        }
 
     def test_edit_user_message_does_not_include_image_to_prompt_instructions(self) -> None:
         parts = pg.build_user_content(
             pg.PIPELINE_EDIT,
-            image_bytes=b"x",
-            image_mime="image/jpeg",
+            image_url="https://files.evolink.ai/u/source.png",
             edit_request="extend downward",
         )
         text = parts[0]["text"]
@@ -130,7 +132,13 @@ class TestMessageBuilding:
 
     def test_image_user_message_includes_extra_direction_when_given(self) -> None:
         client = RecordingClient()
-        pg.generate_prompt(client, "image", "format_2", image_bytes=b"x", image_mime="image/jpeg", extra_direction="focus on the lighting")
+        pg.generate_prompt(
+            client,
+            "image",
+            "format_2",
+            image_url="https://files.evolink.ai/u/photo.jpg",
+            extra_direction="focus on the lighting",
+        )
         text_part = client.responses.calls[0]["input"][1]["content"][0]["text"]
         assert "focus on the lighting" in text_part
 
@@ -138,12 +146,10 @@ class TestMessageBuilding:
 class TestEditPipeline:
     def test_edit_capability_sends_edit_system_prompt_and_user_parts(self) -> None:
         client = RecordingClient()
-        image_bytes = b"\x89PNG fake bytes"
         pg.generate_prompt(
             client,
             pg.PIPELINE_EDIT,
-            image_bytes=image_bytes,
-            image_mime="image/png",
+            image_url="https://files.evolink.ai/u/source.png",
             edit_request="remove the text overlay",
         )
         messages = client.responses.calls[0]["input"]
@@ -154,7 +160,12 @@ class TestEditPipeline:
 
     def test_edit_capability_needs_no_format_id(self) -> None:
         client = RecordingClient()
-        pg.generate_prompt(client, pg.PIPELINE_EDIT, image_bytes=b"x", image_mime="image/png", edit_request="extend downward")
+        pg.generate_prompt(
+            client,
+            pg.PIPELINE_EDIT,
+            image_url="https://files.evolink.ai/u/source.png",
+            edit_request="extend downward",
+        )
         # No KeyError and the three-format registry was never consulted.
         assert client.responses.calls[0]["input"][0]["role"] == "system"
 
@@ -255,25 +266,16 @@ class TestFilenames:
         assert pg.result_filename(pg.EDIT_RESULT_META) == "prompt_edit.md"
 
 
-# --- Provider-aware image references ----------------------------------------------
+# --- Image references ------------------------------------------------------------
 
 import canvas_copilot.core.evolink_api as ev  # noqa: E402
 import canvas_copilot.settings.providers as pr  # noqa: E402
 
-EVOLINK_CTX = pr.ProviderContext(
-    provider_id=pr.PROVIDER_EVOLINK, api_key="ek-test", client=RecordingClient()
-)
-OPENAI_CTX = pr.ProviderContext(
-    provider_id=pr.PROVIDER_OPENAI, api_key="sk-test", client=RecordingClient()
-)
+EVOLINK_CTX = pr.ProviderContext(api_key="ek-test", client=RecordingClient())
 
 
 class TestImageReferenceResolution:
-    """Evolink needs a downloadable URL for `input_image`; OpenAI takes data URLs."""
-
-    def test_openai_resolves_to_a_data_url(self) -> None:
-        resolved = pg.resolve_image_ref(OPENAI_CTX, b"\x89PNG bytes", "image/png", "source.png")
-        assert resolved == "data:image/png;base64," + base64.b64encode(b"\x89PNG bytes").decode("ascii")
+    """Image prompts need a downloadable URL, so bytes go through Evolink's file service."""
 
     def test_evolink_uploads_the_bytes_and_uses_the_file_url(self, monkeypatch) -> None:
         uploads: list[tuple] = []

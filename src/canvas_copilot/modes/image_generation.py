@@ -1,18 +1,13 @@
-"""Image Generation mode — text-to-image generation with GPT Image models.
+"""Image Generation mode — text-to-image through Evolink's model catalog.
 
-Works with both providers selected in the sidebar:
-
-- **OpenAI** (default): the sync `/images` endpoints (`images.generate` / `images.edit`),
-  multipart uploads for reference images, responses come back base64.
-- **Evolink**: the async task API (`evolink_api.py`) with a **model catalog**
-  (`model_registry.py`) — GPT Image 2.6 / 2.5, Nano Banana 2.1, Grok Imagine
-  2.0, Midjourney v8.2, and Qwen Image 3.0 / Pro. Each model's option menus,
-  limits, and payload shape come from its registry spec.
+The chosen `model_registry.EvolinkModel` drives the request: reference images
+are uploaded as public URLs, the task is created on Evolink's async API, polled
+with live progress, and its result images are downloaded. Each model's option
+menus, limits, and payload shape come from its registry spec.
 """
 
 from __future__ import annotations
 
-import io
 import logging
 
 from canvas_copilot.core import evolink_api as ev
@@ -20,32 +15,8 @@ from canvas_copilot.core import model_registry as mr
 
 logger = logging.getLogger(__name__)
 
-MODEL_OPTIONS = {
-    "gpt-image-2.6-sunburst": "GPT Sunburst 2.6",
-    "gpt-image-2.6-flare": "GPT Flare 2.6",
-    "gpt-image-2.5-sunburst": "GPT Sunburst 2.5",
-    "gpt-image-2.5-flare": "GPT Flare 2.5",
-}
-SIZE_OPTIONS = {
-    "auto": "Auto",
-    "1024x1024": "1024 × 1024 · Square",
-    "1024x1536": "1024 × 1536 · Portrait",
-    "1536x1024": "1536 × 1024 · Landscape",
-    "2048x1152": "2048 × 1152 · Widescreen (16:9)",
-    "1152x2048": "1152 × 2048 · Phone (9:16)",
-}
-QUALITY_OPTIONS = {
-    "auto": "Auto",
-    "low": "Low",
-    "medium": "Medium",
-    "high": "High",
-    "xhigh": "X-High",
-    "max": "Max",
-}
-MODERATION_OPTIONS = {
-    "auto": "Auto (standard filtering)",
-    "low": "Low (less restrictive)",
-}
+# Default format menu for models that support output formats without declaring
+# a narrower list (the GPT Image models).
 FORMAT_OPTIONS = {
     "png": "PNG",
     "jpeg": "JPEG",
@@ -89,14 +60,7 @@ def validate_reference_count(spec, count: int) -> str | None:
     return None
 
 
-def to_named_buffer(record: dict) -> io.BytesIO:
-    """Wrap an input record's bytes as a named buffer, as the edits endpoint expects."""
-    buffer = io.BytesIO(record["bytes"])
-    buffer.name = record["name"]
-    return buffer
-
-
-def generate_images_evolink(
+def generate_images(
     api_key: str,
     spec,
     prompt: str,

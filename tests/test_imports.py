@@ -19,8 +19,9 @@ def test_package_is_importable_and_named() -> None:
     assert package.__name__ == "canvas_copilot"
 
 
-def test_settings_providers_exposes_the_registry_api() -> None:
-    assert providers.PROVIDERS == ("OpenAI", "Evolink")
+def test_settings_providers_exposes_the_evolink_api() -> None:
+    assert providers.PROVIDER_LABEL == "Evolink"
+    assert providers.API_KEY_ENV_VAR == "EVOLINK_API_KEY"
     for name in ("get_api_key", "missing_key_message", "build_context"):
         assert callable(getattr(providers, name)), name
     assert providers.ProviderContext

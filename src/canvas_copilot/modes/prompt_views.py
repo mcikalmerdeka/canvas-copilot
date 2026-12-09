@@ -502,10 +502,7 @@ def _handle_generate(
                     image_file.type or "image/png",
                     image_file.name,
                 )
-                if ctx.is_evolink:
-                    logger.info("Source image uploaded to file service: %s", image_file.name)
-                else:
-                    logger.info("Source image embedded inline (data URL): %s", image_file.name)
+                logger.info("Source image uploaded to file service: %s", image_file.name)
 
             if capability == pg.CAPABILITY_BUILDER:
                 generated = pg.generate_prompt(
@@ -652,7 +649,7 @@ def _render_result(capability: str, fmt: dict[str, object]) -> None:
 # ---------------------------------------------------------------------------
 
 def render_mode(ctx: pr.ProviderContext) -> None:
-    """Render the Prompt Generation workspace for the active provider."""
+    """Render the Prompt Generation workspace."""
     refining = False
     control_columns = st.columns([2.3, 1], gap="large")
     with control_columns[0]:

@@ -11,7 +11,7 @@ import canvas_copilot.core.model_registry as mr
 
 
 class TestRegistryCatalog:
-    def test_eleven_models_in_the_documented_order(self) -> None:
+    def test_twelve_models_in_the_documented_order(self) -> None:
         ids = tuple(spec.model_id for spec in mr.EVOLINK_MODELS.values())
         assert ids == (
             "gpt-image-2.6-sunburst",
@@ -19,6 +19,7 @@ class TestRegistryCatalog:
             "gpt-image-2.5-sunburst",
             "gpt-image-2.5-flare",
             "gemini-nano-banana-2.1",
+            "gemini-nano-banana-3",
             "grok-imagine-image-2.0",
             "mj-v8.2",
             "qwen-image-3.0",
@@ -128,6 +129,32 @@ class TestNanoBanana:
 
     def test_one_image_per_request_with_fourteen_references(self) -> None:
         spec = mr.EVOLINK_MODELS["gemini-nano-banana-2.1"]
+        assert spec.max_variations == 1
+        assert spec.max_reference_images == 14
+        assert spec.supports_output_format is False
+
+
+class TestNanoBanana3:
+    def test_model_id_and_label(self) -> None:
+        spec = mr.EVOLINK_MODELS["gemini-nano-banana-3"]
+        assert spec.model_id == "gemini-nano-banana-3"
+        assert spec.label == "Nano Banana 3"
+
+    def test_quality_tiers_add_8k_and_default_to_2k(self) -> None:
+        spec = mr.EVOLINK_MODELS["gemini-nano-banana-3"]
+        assert [value for value, _ in spec.quality_options] == ["1K", "2K", "4K", "8K"]
+        assert spec.quality_default == "2K"
+
+    def test_sizes_are_the_documented_fourteen_ratios(self) -> None:
+        spec = mr.EVOLINK_MODELS["gemini-nano-banana-3"]
+        values = [value for value, _ in spec.size_options]
+        assert "auto" in values
+        assert {"1:1", "1:8", "8:1", "21:9"} <= set(values)
+        assert len([value for value in values if ":" in value]) == 14
+        assert all("x" not in value for value in values)  # ratio-only, no pixel sizes
+
+    def test_one_image_per_request_with_fourteen_references(self) -> None:
+        spec = mr.EVOLINK_MODELS["gemini-nano-banana-3"]
         assert spec.max_variations == 1
         assert spec.max_reference_images == 14
         assert spec.supports_output_format is False

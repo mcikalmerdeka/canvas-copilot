@@ -25,8 +25,7 @@ def _open_builder(monkeypatch, output: str = "FAKE PROMPT OUTPUT") -> tuple[AppT
         calls.append({"capability": capability, "format_id": format_id, **kwargs})
         return output
 
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.delenv("EVOLINK_API_KEY", raising=False)
+    monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
     monkeypatch.setattr(pg, "generate_prompt", fake_generate)
 
     at = AppTest.from_file(str(APP_PATH))

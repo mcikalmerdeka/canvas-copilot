@@ -110,18 +110,15 @@ def start() -> None:
 
 
 def _resolve_image_url(ctx: pr.ProviderContext) -> str | None:
-    """Resolve the stored source image once per provider; Evolink uploads are cached."""
+    """Resolve the stored source image; the upload URL is cached across turns."""
     image = st.session_state.get("pg_result_image")
     if not image:
         return None
     cached = st.session_state.get("pg_refine_image_url")
-    if isinstance(cached, dict) and cached.get("provider") == ctx.provider_id:
-        return cached.get("url")
+    if isinstance(cached, str):
+        return cached
     url = pg.resolve_image_ref(ctx, image["bytes"], image["mime"], image["name"])
-    st.session_state["pg_refine_image_url"] = {
-        "provider": ctx.provider_id,
-        "url": url,
-    }
+    st.session_state["pg_refine_image_url"] = url
     return url
 
 

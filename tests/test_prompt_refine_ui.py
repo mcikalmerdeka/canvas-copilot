@@ -38,8 +38,7 @@ def _generate_prompt(
     def fake_generate(client, capability, format_id=None, **kwargs):
         return generated
 
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.delenv("EVOLINK_API_KEY", raising=False)
+    monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
     monkeypatch.setattr(pg, "generate_prompt", fake_generate)
 
     at = AppTest.from_file(str(APP_PATH))
@@ -90,8 +89,7 @@ def _open_capability(monkeypatch, capability: str, generated: str = GENERATED) -
     def fake_generate(client, capability, format_id=None, **kwargs):
         return generated
 
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.delenv("EVOLINK_API_KEY", raising=False)
+    monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
     monkeypatch.setattr(pg, "generate_prompt", fake_generate)
 
     at = AppTest.from_file(str(APP_PATH))
@@ -123,6 +121,9 @@ def _open_edit_refine(
         return revised
 
     monkeypatch.setattr(prf, "generate_refined_prompt", fake_refine)
+    monkeypatch.setattr(
+        pg, "resolve_image_ref", lambda *args, **kwargs: "https://files.example/source.png"
+    )
 
     at = _open_capability(monkeypatch, "Image-Edit Prompt", generated)
     at.file_uploader[0].upload("source.png", PNG_BYTES, "image/png").run(timeout=20)
@@ -355,10 +356,7 @@ def test_source_image_is_uploaded_once_per_refine_session(monkeypatch) -> None:
     assert not at.exception
     assert len(uploads) == 1
     assert refine_urls == ["https://example.test/source.png", "https://example.test/source.png"]
-    assert at.session_state["pg_refine_image_url"] == {
-        "provider": "OpenAI",
-        "url": "https://example.test/source.png",
-    }
+    assert at.session_state["pg_refine_image_url"] == "https://example.test/source.png"
 
 
 def test_current_prompt_falls_back_to_raw_for_invalid_json(monkeypatch) -> None:
@@ -383,7 +381,7 @@ def test_current_prompt_falls_back_to_raw_for_invalid_json(monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Review fixes: edit path, form state, applied history, provider cache
+# Review fixes: edit path, form state, applied history, image URL cache
 # ---------------------------------------------------------------------------
 
 def test_edit_result_can_open_refine_and_revise(monkeypatch) -> None:
@@ -398,7 +396,7 @@ def test_edit_result_can_open_refine_and_revise(monkeypatch) -> None:
 
     assert not at.exception
     assert calls[0]["result_format"] == "edit"
-    assert calls[0]["image_url"].startswith("data:image/png;base64,")
+    assert calls[0]["image_url"] == "https://files.example/source.png"
     assert at.session_state["pg_result"] == "REVISED EDIT PROMPT"
     assert len(at.session_state["pg_refine_versions"]) == 2
 
@@ -435,6 +433,9 @@ def test_edit_round_trip_preserves_the_request_and_source_image(monkeypatch) -> 
 
 def test_image_to_prompt_round_trip_preserves_extra_direction(monkeypatch) -> None:
     at = _open_capability(monkeypatch, "Image-to-Prompt")
+    monkeypatch.setattr(
+        pg, "resolve_image_ref", lambda *args, **kwargs: "https://files.example/source.png"
+    )
     at.file_uploader[0].upload("source.png", PNG_BYTES, "image/png").run(timeout=20)
     at.text_input(key="pg_extra_direction").set_value("focus on the lighting").run(timeout=20)
     _button(at, "Generate Prompt").click().run(timeout=20)
@@ -491,40 +492,6 @@ def test_version_history_shows_the_request_that_produced_each_revision(monkeypat
     assert any("Second change." in caption for caption in captions)
 
 
-def test_provider_switch_reuploads_the_source_image(monkeypatch) -> None:
-    at = _generate_prompt(monkeypatch)
-    image = {"bytes": PNG_BYTES, "mime": "image/png", "name": "source.png"}
-    at.session_state["pg_result_image"] = image
-
-    providers_seen: list[str] = []
-
-    def fake_resolve(ctx, *args, **kwargs):
-        providers_seen.append(ctx.provider_id)
-        return f"url-{ctx.provider_id}"
-
-    refine_urls: list[str | None] = []
-
-    def fake_refine(client, result_format, current_prompt, request, history=(), image_url=None):
-        refine_urls.append(image_url)
-        return REVISED
-
-    monkeypatch.setattr(pg, "resolve_image_ref", fake_resolve)
-    monkeypatch.setattr(prf, "generate_refined_prompt", fake_refine)
-
-    _button(at, "Refine prompt").click().run(timeout=20)
-    at.chat_input[0].set_value("First change.").run(timeout=20)
-    assert providers_seen == ["OpenAI"]
-    assert refine_urls[-1] == "url-OpenAI"
-
-    monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
-    at.radio(key="app_provider").set_value("Evolink").run(timeout=20)
-    at.chat_input[0].set_value("Second change.").run(timeout=20)
-
-    assert not at.exception
-    assert providers_seen == ["OpenAI", "Evolink"]
-    assert refine_urls[-1] == "url-Evolink"
-
-
 def test_failed_send_clears_the_cached_image_url(monkeypatch) -> None:
     at = _generate_prompt(monkeypatch)
     at.session_state["pg_result_image"] = {
@@ -532,7 +499,7 @@ def test_failed_send_clears_the_cached_image_url(monkeypatch) -> None:
         "mime": "image/png",
         "name": "source.png",
     }
-    monkeypatch.setattr(pg, "resolve_image_ref", lambda *args, **kwargs: "url-OpenAI")
+    monkeypatch.setattr(pg, "resolve_image_ref", lambda *args, **kwargs: "https://example.test/source.png")
 
     def fake_refine(*args, **kwargs):
         raise RuntimeError("boom")

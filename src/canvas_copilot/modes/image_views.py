@@ -1,17 +1,15 @@
 """Image Generation UI.
 
-All request shaping and provider branching lives in `image_generation.py`; this
-module only lays out the prompt, references, settings, and results. Keeping the
-view separate makes the generation logic testable without Streamlit.
+Model menus and request shaping live in `image_generation.py` / the model
+registry; this module lays out the prompt, references, settings, and results.
+Keeping the view separate makes the generation logic testable without Streamlit.
 """
 
 from __future__ import annotations
 
-import base64
 import time
 
 import streamlit as st
-from openai import BadRequestError
 
 from canvas_copilot import ui
 from canvas_copilot.core import model_registry as mr
@@ -48,12 +46,11 @@ def _render_prompt_card() -> None:
 
 
 def _render_reference_card(spec) -> list:
-    reference_cap = spec.max_reference_images if spec else 16
     reference_help = (
-        f"Attach up to {reference_cap} reference images (PNG, JPEG, or WEBP, under 50MB each). "
-        "The model uses them as style, subject, or composition references."
+        f"Attach up to {spec.max_reference_images} reference images (PNG, JPEG, or WEBP, "
+        "under 50MB each). The model uses them as style, subject, or composition references."
     )
-    if spec and spec.references_in_prompt:
+    if spec.references_in_prompt:
         reference_help += (
             " Their URLs are added at the start of your prompt (Midjourney's native image-to-image)."
         )
@@ -89,46 +86,36 @@ def _render_reference_card(spec) -> list:
     return reference_files
 
 
-def _render_settings(is_evolink: bool) -> dict[str, object]:
+def _render_settings() -> dict[str, object]:
     """Render every output control and return the values the request needs."""
     settings: dict[str, object] = {}
 
     with st.container(border=True):
-        ui.section("Output settings", "Model, geometry, and provider-specific controls.")
+        ui.section("Output settings", "Model, geometry, and per-model controls.")
 
-        if is_evolink:
-            model_id = st.selectbox(
-                "Model",
-                list(mr.EVOLINK_MODELS),
-                format_func=lambda mid: mr.EVOLINK_MODELS[mid].label,
-                key="ig_model_id",
-                index=0,
-            )
-            spec = mr.EVOLINK_MODELS[model_id]
-        else:
-            spec = None
-            settings["model"] = st.selectbox(
-                "Model",
-                list(ig.MODEL_OPTIONS),
-                format_func=ig.MODEL_OPTIONS.get,
-                index=0,
-                help="2.6 is the newest family; 2.5 remains selectable.",
-            )
-
+        model_id = st.selectbox(
+            "Model",
+            list(mr.EVOLINK_MODELS),
+            format_func=lambda mid: mr.EVOLINK_MODELS[mid].label,
+            key="ig_model_id",
+            index=0,
+        )
+        spec = mr.EVOLINK_MODELS[model_id]
         settings["spec"] = spec
-        size_menu = dict(spec.size_options) if spec and spec.size_options else (None if spec else ig.SIZE_OPTIONS)
-        aspect_menu = MJ_ASPECT_OPTIONS if spec and spec.aspect_via_prompt else None
-        quality_menu = dict(spec.quality_options) if spec and spec.quality_options else (None if spec else ig.QUALITY_OPTIONS)
-        quality_index = list(quality_menu).index(spec.quality_default) if quality_menu and spec else 0
-        resolution_menu = dict(spec.resolution_options) if spec and spec.resolution_options else None
-        speed_menu = dict(spec.speed_options) if spec and spec.speed_options else None
+
+        size_menu = dict(spec.size_options) if spec.size_options else None
+        aspect_menu = MJ_ASPECT_OPTIONS if spec.aspect_via_prompt else None
+        quality_menu = dict(spec.quality_options) if spec.quality_options else None
+        quality_index = list(quality_menu).index(spec.quality_default) if quality_menu else 0
+        resolution_menu = dict(spec.resolution_options) if spec.resolution_options else None
+        speed_menu = dict(spec.speed_options) if spec.speed_options else None
 
         if size_menu:
             settings["size"] = st.selectbox(
                 "Size",
                 list(size_menu),
                 format_func=size_menu.get,
-                key=f"ig_size_{spec.model_id if spec else 'openai'}",
+                key=f"ig_size_{spec.model_id}",
             )
         elif aspect_menu:
             settings["size"] = st.selectbox(
@@ -146,11 +133,7 @@ def _render_settings(is_evolink: bool) -> dict[str, object]:
                 list(quality_menu),
                 format_func=quality_menu.get,
                 index=quality_index,
-                help=(
-                    "Rendering quality — higher tiers cost more output tokens."
-                    if is_evolink
-                    else "OpenAI decides automatically; tiers trade cost for detail."
-                ),
+                help="Rendering quality — higher tiers cost more output tokens.",
             )
         else:
             st.caption("Quality is controlled by the resolution tier.")
@@ -177,48 +160,34 @@ def _render_settings(is_evolink: bool) -> dict[str, object]:
         else:
             settings["speed"] = None
 
-        variations_max = spec.max_variations if spec else 10
-        if variations_max > 1:
+        if spec.max_variations > 1:
             settings["variations"] = st.slider(
                 "Variations",
                 min_value=1,
-                max_value=variations_max,
+                max_value=spec.max_variations,
                 value=1,
                 help="Generate multiple candidates in one request. Each variation is an additional API cost.",
             )
-        elif spec and spec.references_in_prompt:
+        elif spec.references_in_prompt:
             st.caption("Midjourney returns 4 images per generation (24 in Draft mode).")
             settings["variations"] = None
         else:
             st.caption("This model returns one image per request.")
             settings["variations"] = None
 
-        format_menu = dict(spec.output_format_options or ig.FORMAT_OPTIONS) if is_evolink and spec else ig.FORMAT_OPTIONS
-        if is_evolink and spec and not spec.supports_output_format:
+        if not spec.supports_output_format:
             st.caption("PNG (fixed by this model)")
             settings["output_format"] = "png"
         else:
+            format_menu = dict(spec.output_format_options or ig.FORMAT_OPTIONS)
             settings["output_format"] = st.selectbox(
                 "Format",
                 list(format_menu),
                 format_func=format_menu.get,
-                help="JPEG renders faster than PNG; WEBP and JPEG support compression.",
+                help="JPEG renders faster than PNG.",
             )
 
-        output_format = settings["output_format"]
-        if not is_evolink and output_format in ("jpeg", "webp"):
-            settings["compression"] = st.slider(
-                "Compression",
-                0,
-                100,
-                100,
-                step=5,
-                help="Lower values compress harder (smaller files, more artifacts). 100 = best quality.",
-            )
-        else:
-            settings["compression"] = None
-
-        if spec and spec.supports_negative_prompt:
+        if spec.supports_negative_prompt:
             settings["negative_prompt"] = st.text_area(
                 "Negative prompt (optional)",
                 key="ig_negative_prompt",
@@ -228,18 +197,6 @@ def _render_settings(is_evolink: bool) -> dict[str, object]:
             ) or None
         else:
             settings["negative_prompt"] = None
-
-        if is_evolink:
-            # Evolink's task API has no moderation field (tests pin that it must
-            # never send one), so the control is hidden.
-            settings["moderation"] = None
-        else:
-            settings["moderation"] = st.selectbox(
-                "Moderation",
-                list(ig.MODERATION_OPTIONS),
-                format_func=ig.MODERATION_OPTIONS.get,
-                help="Low relaxes the standard content filter for edge-case requests.",
-            )
 
         submitted = st.button(
             "Generate",
@@ -258,8 +215,6 @@ def _generate(
     prompt: str,
     reference_files,
 ) -> None:
-    is_evolink = ctx.is_evolink
-    client = ctx.client
     spec = settings["spec"]
     output_format = settings["output_format"]
 
@@ -271,7 +226,7 @@ def _generate(
     input_records = ig.collect_input_records(
         reference_files, st.session_state.get("handoff_image")
     )
-    too_many = ig.validate_reference_count(spec, len(input_records)) if spec else None
+    too_many = ig.validate_reference_count(spec, len(input_records))
     if too_many:
         st.warning(too_many)
         return
@@ -280,66 +235,30 @@ def _generate(
         start_time = time.perf_counter()
         logger.info(
             "Image generation started (model=%s, size=%s, n=%s, refs=%d)",
-            spec.model_id if spec else settings["model"],
+            spec.model_id,
             settings["size"],
             settings["variations"],
             len(input_records),
         )
         with st.spinner("Painting your image…"):
             progress_bar = st.progress(0)
-            if is_evolink:
-                generated_images = ig.generate_images_evolink(
-                    ctx.api_key,
-                    spec,
-                    cleaned_prompt,
-                    input_records,
-                    size=settings["size"],
-                    quality=settings["quality"],
-                    n=settings["variations"],
-                    output_format=output_format if spec.supports_output_format else None,
-                    resolution=settings["resolution"],
-                    model_params={"speed": settings["speed"]} if settings["speed"] else None,
-                    negative_prompt=settings["negative_prompt"],
-                    on_progress=lambda task: progress_bar.progress(
-                        min(int(task.get("progress") or 0), 100)
-                    ),
-                )
-                progress_bar.progress(100)
-            else:
-                input_buffers = [ig.to_named_buffer(record) for record in input_records]
-                compression_payload = (
-                    {"output_compression": settings["compression"]}
-                    if settings["compression"] is not None
-                    else {}
-                )
-                if input_buffers:
-                    result = client.images.edit(
-                        model=settings["model"],
-                        image=input_buffers,
-                        prompt=cleaned_prompt,
-                        size=settings["size"],
-                        quality=settings["quality"],
-                        n=settings["variations"],
-                        output_format=output_format,
-                        # SDK 3.13 has no typed `moderation` param on edit();
-                        # the /images/edits endpoint still accepts it in the body.
-                        extra_body={"moderation": settings["moderation"]},
-                        **compression_payload,
-                    )
-                else:
-                    result = client.images.generate(
-                        model=settings["model"],
-                        prompt=cleaned_prompt,
-                        size=settings["size"],
-                        quality=settings["quality"],
-                        moderation=settings["moderation"],
-                        n=settings["variations"],
-                        output_format=output_format,
-                        **compression_payload,
-                    )
-                generated_images = [
-                    base64.b64decode(item.b64_json) for item in result.data
-                ]
+            generated_images = ig.generate_images(
+                ctx.api_key,
+                spec,
+                cleaned_prompt,
+                input_records,
+                size=settings["size"],
+                quality=settings["quality"],
+                n=settings["variations"],
+                output_format=output_format if spec.supports_output_format else None,
+                resolution=settings["resolution"],
+                model_params={"speed": settings["speed"]} if settings["speed"] else None,
+                negative_prompt=settings["negative_prompt"],
+                on_progress=lambda task: progress_bar.progress(
+                    min(int(task.get("progress") or 0), 100)
+                ),
+            )
+            progress_bar.progress(100)
         logger.info(
             "Image generation finished: %d image(s) in %.1fs",
             len(generated_images),
@@ -352,30 +271,6 @@ def _generate(
             f"{len(generated_images)} image(s) ready",
             icon=":material/check_circle:",
         )
-    except BadRequestError as error:
-        if error.code == "moderation_blocked":
-            error_body = error.body if isinstance(error.body, dict) else {}
-            details = error_body.get("moderation_details") or {}
-            categories = details.get("categories") or []
-            stage = details.get("moderation_stage")
-            logger.warning(
-                "Request blocked by moderation (stage=%s, categories=%s)",
-                stage,
-                categories,
-            )
-            hint = "Try changing the prompt and generating again."
-            if "harassment" in categories:
-                hint = "Try removing abusive or targeting language and focus on neutral visual details instead."
-            elif stage == "input":
-                hint = "Try revising the prompt or reference images and submit the request again."
-            elif stage == "output":
-                hint = "The generated result was blocked by a safety check. Try changing the prompt and generating again."
-            st.error(f"Your request was blocked by content moderation. {hint}")
-            with st.expander("Show moderation details"):
-                st.json({"moderation_stage": stage, "categories": categories})
-        else:
-            logger.error("Image generation failed: %s", error)
-            st.error(f"Image generation failed: {error}")
     except Exception as exc:  # noqa: BLE001 — surface any API failure in the UI
         logger.error("Image generation failed: %s", exc)
         st.error(f"Image generation failed: {exc}")
@@ -430,25 +325,21 @@ def _render_results() -> None:
 
 
 def render_mode(ctx) -> None:
-    """Render the Image Generation workspace for the active provider."""
-    is_evolink = ctx.is_evolink
+    """Render the Image Generation workspace."""
     left, right = st.columns([1.15, 0.85], gap="large")
 
     # The model selector lives in the settings card, but references need the
     # model's cap for their help text. Read the current selection first so the
     # left card can render before the right card.
-    if is_evolink:
-        current_id = st.session_state.get("ig_model_id", next(iter(mr.EVOLINK_MODELS)))
-        spec_for_refs = mr.EVOLINK_MODELS.get(current_id, next(iter(mr.EVOLINK_MODELS.values())))
-    else:
-        spec_for_refs = None
+    current_id = st.session_state.get("ig_model_id", next(iter(mr.EVOLINK_MODELS)))
+    spec_for_refs = mr.EVOLINK_MODELS.get(current_id, next(iter(mr.EVOLINK_MODELS.values())))
 
     with left:
         _render_prompt_card()
         reference_files = _render_reference_card(spec_for_refs)
 
     with right:
-        settings = _render_settings(is_evolink)
+        settings = _render_settings()
 
     if settings["submitted"]:
         _generate(ctx, settings, st.session_state.get("image_gen_prompt", ""), reference_files)
