@@ -1,3 +1,5 @@
+![Canvas Copilot — Prompt. Generate. Refine.](assets/header.png)
+
 # 🎨 Canvas Copilot
 
 A Streamlit app with two modes, running entirely on **Evolink** (EvoLink.AI):
@@ -164,6 +166,7 @@ src/canvas_copilot/
   prompts/                  Exemplar files injected as prompt templates (required at runtime; tracked)
 tests/                      Pytest suite (imports, pipelines, catalog, AppTest, one live-API test)
 .streamlit/config.toml      Theme tokens (fonts, colors, radii)
+assets/header.png           README header banner
 ```
 
 ## Notes
