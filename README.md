@@ -60,17 +60,71 @@ Requirements: **Python 3.14+** and [uv](https://docs.astral.sh/uv/).
    uv sync
    ```
 
-2. Create a `.env` file in the project root with your Evolink key:
+2. Create a `.env` file in the project root with your Evolink key and a personal app password:
 
    ```dotenv
    EVOLINK_API_KEY=...
+   APP_PASSWORD=...
    ```
 
 3. Run the app:
 
    ```pwsh
-   uv run streamlit run src/canvas_copilot/app.py
+   uv run streamlit run streamlit_app.py
    ```
+
+   Enter `APP_PASSWORD` on the unlock screen.
+
+## Deploy to Streamlit Community Cloud
+
+The app URL can stay **public**; access is protected by a single-user password gate with no rate limiting:
+
+- **In-app password gate** — `src/canvas_copilot/auth.py` renders only the unlock screen until `APP_PASSWORD` is entered. It **fails closed** when `APP_PASSWORD` is missing (shows a configuration error and stops) so a forgotten secret can never leave the app open.
+- **Server-side secrets** — `EVOLINK_API_KEY` and `APP_PASSWORD` live in Streamlit Cloud's **Secrets** setting, read through `st.secrets`. The API key never reaches the browser, and anonymous visitors cannot trigger any API call because the app UI is not rendered before login.
+- **Same variables locally and on Cloud** — local `.env` (gitignored) and Streamlit Cloud Secrets hold the same two values, just in their respective syntaxes:
+
+  ```dotenv
+  # .env (local only, never committed)
+  EVOLINK_API_KEY=your-evolink-api-key
+  APP_PASSWORD=a-long-random-passphrase
+  ```
+
+  ```toml
+  # Streamlit Cloud → App settings → Secrets
+  EVOLINK_API_KEY = "your-evolink-api-key"
+  APP_PASSWORD = "a-long-random-passphrase"
+  ```
+
+  Locally, `st.secrets` is checked first and the environment (loaded from `.env`) is the fallback; on Cloud, `st.secrets` supplies both values.
+
+> [!IMPORTANT]
+> **The GitHub repository is currently public.** The four runtime prompt exemplars in `src/canvas_copilot/prompts/` (`format_1.md`, `format_2.md`, `format_3.json`, `edit_prompt.md`) are loaded at import time and were previously gitignored, which would crash a fresh cloud clone. They are now tracked. If you push to the public repository, those exemplar files become public too. If you want to keep them private, make the GitHub repository private before pushing (the app itself can still be made public in its Sharing settings) or move the exemplars out of the public repo.
+
+### 1. Push the code
+
+Commit and push the repository, including `streamlit_app.py`, `src/canvas_copilot/app.py`, `src/canvas_copilot/auth.py`, and the tracked files in `src/canvas_copilot/prompts/`. Never commit `.env` or `.streamlit/secrets.toml` (both are gitignored).
+
+### 2. Create the app
+
+1. Go to [share.streamlit.io](https://share.streamlit.io) → **Create app** → **Yup, I have an app**.
+2. Fill in: Repository `mcikalmerdeka/canvas-copilot`, Branch `main`, Main file path `streamlit_app.py`.
+3. Open **Advanced settings**:
+   - **Python version**: select `3.14` (matches `.python-version` and `pyproject.toml`).
+   - **Secrets**: paste both values using the same `APP_PASSWORD` as your local `.env`:
+
+     ```toml
+     EVOLINK_API_KEY = "your-evolink-api-key"
+     APP_PASSWORD = "a-long-random-passphrase"
+     ```
+
+4. Click **Deploy**. Streamlit Cloud detects `uv.lock` and installs dependencies with `uv`.
+
+### 3. Use it
+
+- Open the public app URL, enter `APP_PASSWORD`, and use it normally. No rate limiting is applied because there is only one legitimate user.
+- Keep the app's **Settings → Sharing** public if you want the URL to stay public; the password gate protects it. Optionally, switching the app to "Only specific people can view this app" adds Cloud-level sign-in on top.
+- To rotate either secret, update the value in **App settings → Secrets** (and your local `.env`); no code change is needed.
+- Use a long random passphrase for `APP_PASSWORD` since the app URL is public and there is no rate limiting on the unlock form.
 
 ## Testing
 
@@ -91,10 +145,12 @@ The app uses a warm-paper light theme with a matching dark variant, Fraunces hea
 ## Project layout
 
 ```
+streamlit_app.py            Root entry point (Streamlit Cloud runs this; adds src/ to sys.path)
 src/canvas_copilot/
-  app.py                    Entry point: header, mode switch, dispatch
+  app.py                    App script: password gate, header, mode switch, dispatch
+  auth.py                   Single-user password gate (APP_PASSWORD, fail-closed)
   ui.py                     Shared presentation helpers (headers, badges, sections, empty states)
-  settings/providers.py     Evolink configuration: env key, Responses-API client, ProviderContext
+  settings/providers.py     Evolink configuration: st.secrets/env key, Responses-API client, ProviderContext
   core/evolink_api.py       Evolink image-task API client (upload refs, create/poll tasks, download)
   core/model_registry.py    Per-model specs for the Evolink image catalog (option menus, limits, payload shape)
   modes/image_generation.py Image Generation request logic (Evolink model catalog)
@@ -105,15 +161,14 @@ src/canvas_copilot/
   modes/prompt_refinement.py Refinement pipeline (chat instruction → complete revised prompt)
   modes/prompt_refine_view.py Refinement chat workspace (versions, restore, download, handoff)
   modes/prompt_formats.py   Registry of the three prompt formats + the edit exemplar loader
-  prompts/                  Exemplar files used as the injected prompt templates (gitignored)
+  prompts/                  Exemplar files injected as prompt templates (required at runtime; tracked)
 tests/                      Pytest suite (imports, pipelines, catalog, AppTest, one live-API test)
 .streamlit/config.toml      Theme tokens (fonts, colors, radii)
-PROMPTS.md                  Prompt engineering notes + library for the image models
 ```
 
 ## Notes
 
-- **Aspect ratios are set in the UI, not the prompt**, for image generation — describe composition instead of writing "16:9" into the text (the Midjourney model is the one exception: its route has no size parameter, so the chosen ratio is appended as `--ar` on your behalf; see `PROMPTS.md` for a full guide to prompting the image models).
+- **Aspect ratios are set in the UI, not the prompt**, for image generation — describe composition instead of writing "16:9" into the text (the Midjourney model is the one exception: its route has no size parameter, so the chosen ratio is appended as `--ar` on your behalf).
 - Prompt Generation always depicts clearly adult subjects; the system prompt enforces this in every capability, and every builder character option describes an adult.
 - Adding a builder facet or option is one entry in `modes/prompt_catalog.py`; the builder UI, brief renderer, preset validation, and randomizer follow automatically.
 - Adding a fourth prompt format is one registry entry in `prompt_formats.py` plus its exemplar file in `prompts/`.

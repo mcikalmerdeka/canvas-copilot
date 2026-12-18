@@ -65,6 +65,7 @@ def test_stops_loudly_when_the_evolink_key_is_missing(monkeypatch) -> None:
     # st.stop() only halts real Streamlit sessions (a no-op in bare mode), so
     # the app-level behavior is pinned by observing the calls app.py makes.
     app = importlib.import_module("canvas_copilot.app")
+    monkeypatch.setattr("canvas_copilot.auth.require_authentication", lambda: True)
     monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: None)  # reload re-runs the from-import; .env must not restore the key
     stops: list[bool] = []
     errors: list[str] = []
@@ -76,8 +77,21 @@ def test_stops_loudly_when_the_evolink_key_is_missing(monkeypatch) -> None:
     assert any("EVOLINK_API_KEY" in message for message in errors), errors
 
 
+def test_unauthenticated_sessions_never_dispatch_a_mode(monkeypatch) -> None:
+    app = importlib.import_module("canvas_copilot.app")
+    seen = _patch_mode_renders(monkeypatch)
+    monkeypatch.setattr("canvas_copilot.auth.require_authentication", lambda: False)
+    monkeypatch.setenv("EVOLINK_API_KEY", "ek-bare-mode-test")
+    stops: list[bool] = []
+    monkeypatch.setattr(app.st, "stop", lambda: stops.append(True))
+    importlib.reload(app)
+    assert stops == [True]
+    assert seen == []
+
+
 def test_dispatch_passes_an_evolink_context_to_the_mode(monkeypatch) -> None:
     app = importlib.import_module("canvas_copilot.app")
+    monkeypatch.setattr("canvas_copilot.auth.require_authentication", lambda: True)
     seen = _patch_mode_renders(monkeypatch)
     monkeypatch.setenv("EVOLINK_API_KEY", "ek-bare-mode-test")
     importlib.reload(app)

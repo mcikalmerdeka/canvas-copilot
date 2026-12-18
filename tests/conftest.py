@@ -16,6 +16,29 @@ for path in (SRC_DIR, PROJECT_ROOT):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+TEST_APP_PASSWORD = "test-app-password"
+
+
+def login_app(at) -> None:
+    """Unlock the password gate on an AppTest app that has already run once."""
+    at.text_input(key="auth_password").input(TEST_APP_PASSWORD)
+    at.button(key="auth_submit").click()
+    at.run(timeout=20)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_local_env(monkeypatch):
+    """Keep the developer's real .env out of the test process.
+
+    The live integration module loads .env during collection when present;
+    this fixture stops APP_PASSWORD and dotenv reloads from leaking into the
+    bare-mode/AppTest flows (each test sets its own values explicitly).
+    """
+    import dotenv
+
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *args, **kwargs: False)
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+
 
 @pytest.fixture()
 def project_root() -> Path:

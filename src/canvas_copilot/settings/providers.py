@@ -11,7 +11,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+import streamlit as st
 from openai import OpenAI
+from streamlit.errors import StreamlitSecretNotFoundError
 
 PROVIDER_LABEL = "Evolink"
 API_KEY_ENV_VAR = "EVOLINK_API_KEY"
@@ -26,14 +28,33 @@ class ProviderContext:
     client: OpenAI
 
 
+def _read_secret(name: str) -> str | None:
+    """Read a top-level secret, tolerating a missing local secrets.toml."""
+    try:
+        value = st.secrets.get(name)
+    except StreamlitSecretNotFoundError:
+        return None
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def get_api_key() -> str | None:
-    """Read the Evolink API key from the environment."""
-    return os.getenv(API_KEY_ENV_VAR) or None
+    """Read the Evolink key from Streamlit secrets, falling back to the environment.
+
+    Streamlit Community Cloud stores the key in the app's Secrets settings
+    (exposed through ``st.secrets``); local development keeps it in ``.env``.
+    """
+    return _read_secret(API_KEY_ENV_VAR) or os.getenv(API_KEY_ENV_VAR) or None
 
 
 def missing_key_message() -> str:
     """Error text shown when EVOLINK_API_KEY is not configured."""
-    return f"Missing {API_KEY_ENV_VAR} — add it to your .env file and restart the app."
+    return (
+        f"Missing {API_KEY_ENV_VAR} — add it to your Streamlit app secrets "
+        "(or local .env file) and restart the app."
+    )
 
 
 def build_context(api_key: str) -> ProviderContext:

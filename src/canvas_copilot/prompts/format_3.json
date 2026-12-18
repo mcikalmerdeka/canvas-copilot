@@ -1,0 +1,64 @@
+{
+  "task": "Image Generation",
+  "aspect_ratio": "9:16",
+  "style": {
+    "photography": "Natural iPhone snapshot with an editorial behind-the-scenes point of view",
+    "camera_shake": "Extremely slight camera shake as if captured in a hurried one-handed zoom",
+    "realism": "Daily and realistic snapshot as if actually taken on a Japanese station platform during a location day",
+    "snapshot_feel": "Not a posed campaign shot, but a natural between-setup moment captured incidentally from the opposite platform by a close colleague while waiting for a train",
+    "color": "Moderately reduced saturation and contrast, presenting natural and slightly refined colors like standard iPhone camera auto-processing. No excessive HDR, cinematic color grading, or glossy commercial-photo vividness",
+    "exposure": "iPhone natural auto-exposure adjusted for daylight and platform lighting. Does not unnaturally brighten the subject alone, preserving slight blown highlights in bright areas and subtle crushing in dark areas",
+    "skin_rendering": "Avoids excessive skin smoothing, preserving natural pores, very thin uneven skin tone, and subtle natural warmth, presenting highly realistic adult female skin. Light daily natural makeup"
+  },
+  "scene": {
+    "location": "Daytime platform of a Japanese railway station during a quiet location-scouting pause",
+    "environment": "The platform where the subject stands and the opposite platform where the photographer stands are separated by tracks. Pillars, station name signs, electronic displays, benches, yellow tactile paving, eaves, and a few commuters are naturally visible behind her. The composition and sense of perspective naturally convey that tracks exist between the two positions",
+    "moment": "An adult woman waiting for a train gathers her hair on the spot because of the heat, with both hands raised behind her head as she collects her black hair into a low ponytail. Not yet fully tied: one hand holds the gathered hair while the other stretches the hair tie. A colleague on the opposite platform quietly captures the in-between gesture on an iPhone zoom"
+  },
+  "composition": {
+    "viewpoint": "Perspective of a colleague photographing from the opposite platform while the woman stands on the platform across the tracks",
+    "camera": "Zoom shooting mainly with iPhone 3x equivalent, with slight digital zoom as needed to frame her as a relaxed three-quarter portrait across the tracks",
+    "angle": "Captured from the front to slightly diagonal front of the adult woman. Not from the side or diagonal rear; an angle where the face, glasses, both raised arms, shoulders, upper body, relaxed stance, and near-knees can be naturally read",
+    "camera_height": "The photographer stands normally on the opposite platform, holding the smartphone at natural eye level around chest to face height",
+    "distance": "Actual platform distance of several meters to over ten meters separated by tracks",
+    "zoom_feel": "The look of capturing a distant person with a strong iPhone zoom. The subject is not a small full-body shot; the woman occupies most of the vertical frame. Preserves slight resolution reduction, hand shake, and atmospheric softness unique to long-distance shooting",
+    "framing": "Large vertical composition centered from the top of the head to just above the knees, a relaxed three-quarter portrait. Minimal necessary space above the head, with both elbows and raised arms kept fully in frame. The subject is placed relatively large near the center of the frame, with pillars, signs, and benches of the station platform moderately preserved in the background",
+    "subject_scale": "Relatively large in frame, with the woman occupying about 70-80% of the frame height. A long-distance zoom shot at a size where the face, glasses, hair-tying gesture, and clothing textures can all be clearly confirmed",
+    "gaze": "The woman is not aware of the photographer or camera. Focused on tying her hair, her gaze rests slightly downward, sideways, toward the platform ahead, or on the departure displays, away from the lens. Even if her face turns toward the photographer, her eyes clearly avoid the camera. Does not look directly into the lens",
+    "focus_priority": "Priority on the natural face and unguarded expression of the zoom shot, thin-framed glasses, arms raised on both sides of the face, shoulders, elbows, the hair-tying action at the back of the head, the fine-knit sweater vest, the crisp shirt collar, the relaxed wide-leg trousers, and the everyday life of the station platform",
+    "motion": "Both arms raised, hands behind the head in the process of gathering hair into a low ponytail. One hand holds the gathered hair while the other stretches the hair tie to pass it through the bundle. Parts of the hands are naturally hidden behind the head or hair. Stray hairs near the forehead and temples and the subtle shift of the hair ends convey a mid-action state rather than a held pose"
+  },
+  "subjects": {
+    "count": 1,
+    "woman_1": {
+      "age": "Adult woman in her late 20s. Does not look like a minor",
+      "nationality": "Japanese",
+      "facial_realism": "Natural face preserving slight asymmetries and subtle shifts in expression. Does not use AI-like overly perfect features or glossy stock-photo perfection",
+      "skin_details": "Natural pores, very thin uneven skin tone, and extremely natural warmth responding to the outdoor and station interior temperatures",
+      "makeup": "Light daily natural makeup that is polished but not glamorous, never completely bare-faced",
+      "appearance": "An adult woman with an intellectual, calm, quietly confident presence and an editorial sense of composure",
+      "expression": "Slightly focused on tying her hair, an extremely natural and unguarded expression. Mouth closed or softly relaxed, with subtle movement around the brows or cheeks. No posed smile for the camera",
+      "eye_direction": "Does not look at the camera lens. Gaze rests naturally slightly downward, sideways, or toward the front of the platform. Even if her face angles slightly forward, her eyes avoid the photographer",
+      "clothing": "A fine-knit light blue sleeveless sweater vest layered over a crisp white collared cotton shirt, natural-silhouette relaxed wide-leg trousers in a soft warm-grey tone, thin-framed round or oval glasses, and clean minimalist sneakers",
+      "pose": "Standing naturally on the platform, body mostly facing the photographer's side. Both arms raised from beside the head, elbows naturally bent, hands behind the head. One hand holds the gathered hair at the back of the head while the other stretches the hair tie to pass it through the bundle. Parts of the hands are naturally hidden behind the back of the head or hair shadows. No excess tension in the shoulders or arms, showing a relaxed daily hair-tying posture",
+      "hair_state": "Hair was loose before the moment. In the process of gathering black hair behind the head with both hands, the low ponytail is not yet complete. Most hair is drawn to the back of the head, with a few fine loose strands remaining near the temples, ears, and forehead. Natural flow and weight as the hair is pulled back",
+      "additional_details": "Beautiful black hair. Ends are not excessively groomed, preserving natural daily luster and slight softness. Fine loose hairs remain near the forehead, temples, ears, or neck"
+    }
+  },
+  "viewer": {
+    "role": "The woman's colleague or friend from the same creative team on a location-scouting day",
+    "visibility": "Does not show the photographer's face or body",
+    "interaction": "Does not ask the woman to pose or look at the camera; quietly captures her everyday hair-tying gesture from the opposite platform with an iPhone zoom"
+  },
+  "details": {
+    "lighting": "Mixed natural daylight and shaded station platform lighting under the eaves. Preserves partial shadows cast by the platform canopy and slightly stronger daylight entering from outside. Does not illuminate the subject uniformly like studio lighting",
+    "background": "Pillars, station name signs, departure boards, benches, yellow tactile paving, and a few commuters typical of a Japanese railway platform appear naturally behind the woman. Because of the close zoom on the person the background range is narrow, but it preserves enough information to be identified as a station platform at a glance",
+    "focus": "Naturally focused on the woman's face, glasses, raised arms on both sides, hands behind the head, hairline and stray hairs, and clothing. Details are fully readable as in a long-distance zoom, but as a smartphone photo it does not have unnatural ultra-high definition",
+    "depth_of_field": "Appearance of zoom shooting around iPhone 3x. The background is slightly compressed and softer than the subject, but never uses strong artificial blur like Portrait Mode",
+    "perspective": "Gives a sense of compression like long-distance zoom of 2x to 3x or more. Avoids wide-angle enlargement of the face or arms as in close-range 1x shooting",
+    "image_quality": "Like a photo taken with an iPhone zoom from the opposite platform: face, hair, and clothing keep sufficient information, but details have slight digital-zoom softness, fine noise, and hand shake. Does not have the perfect resolution of a dedicated telephoto camera",
+    "anatomy_priority": "Connections of left and right shoulders, upper arms, elbows, forearms, wrists, and fingers are natural. The actual hair-tying action of raising the arms from both sides of the face and placing the hands behind the head is clearly established. Maintains the correct number, direction, left-right relationship, and overlap of arms or fingers",
+    "adult_context": "All appearing characters are adults over 20 years old. Even if the face looks young, it is never presented as a minor",
+    "overall_finish": "A single photo captured with an iPhone zoom by a colleague on the opposite platform as an adult woman on the far platform casually gathers her hair into a low ponytail while waiting for a train. The composition is not full-body, but a large vertical three-quarter portrait from the top of the head to just above the knees. The woman is unaware of the camera and continues the hair-tying action with her gaze away from the lens. Preserves the station platform environment and the compression, slight hand shake, and resolution softness of long-distance zoom, making it an everyday smartphone snapshot with quiet editorial poise rather than a glossy commercial photo"
+  }
+}

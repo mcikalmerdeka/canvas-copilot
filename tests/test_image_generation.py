@@ -15,6 +15,7 @@ import canvas_copilot.core.evolink_api as ev
 import canvas_copilot.core.model_registry as mr
 import canvas_copilot.modes.image_generation as ig
 from canvas_copilot.settings import providers
+from conftest import TEST_APP_PASSWORD, login_app
 
 COMPLETED_TASK = {
     "id": "task-unified-1",
@@ -363,8 +364,10 @@ class TestEvolinkModelMenus:
         from streamlit.testing.v1 import AppTest
 
         monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
+        monkeypatch.setenv("APP_PASSWORD", TEST_APP_PASSWORD)
         at = AppTest.from_file(str(self.APP_PATH))
         at.run(timeout=15)
+        login_app(at)
         at.selectbox(key="ig_model_id").set_value(model_id).run()
         return at
 
@@ -425,9 +428,11 @@ class TestEvolinkGenerateFlow:
         fake_ctx = providers.ProviderContext(api_key="test-key", client=SimpleNamespace())
         monkeypatch.setattr(providers, "build_context", lambda api_key: fake_ctx)
         monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
+        monkeypatch.setenv("APP_PASSWORD", TEST_APP_PASSWORD)
 
         at = AppTest.from_file(str(self.APP_PATH))
         at.run(timeout=15)
+        login_app(at)
         at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run()
         at.button[0].click().run()
         return calls, at

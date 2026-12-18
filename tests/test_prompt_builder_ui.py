@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from canvas_copilot.modes import prompt_catalog as catalog
 from canvas_copilot.modes import prompt_generation as pg
+from conftest import TEST_APP_PASSWORD, login_app
 
 APP_PATH = Path(__file__).resolve().parents[1] / "src" / "canvas_copilot" / "app.py"
 
@@ -26,10 +27,12 @@ def _open_builder(monkeypatch, output: str = "FAKE PROMPT OUTPUT") -> tuple[AppT
         return output
 
     monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
+    monkeypatch.setenv("APP_PASSWORD", TEST_APP_PASSWORD)
     monkeypatch.setattr(pg, "generate_prompt", fake_generate)
 
     at = AppTest.from_file(str(APP_PATH))
     at.run(timeout=20)
+    login_app(at)
     at.segmented_control(key="app_mode").set_value("Prompt Generation").run(timeout=20)
     return at, calls
 

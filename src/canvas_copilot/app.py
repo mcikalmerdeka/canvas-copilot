@@ -14,7 +14,7 @@ import logging
 import streamlit as st
 from dotenv import load_dotenv
 
-from canvas_copilot import ui
+from canvas_copilot import auth, ui
 from canvas_copilot.modes import image_generation, prompt_generation
 from canvas_copilot.settings import providers
 
@@ -39,65 +39,76 @@ st.set_page_config(
     layout="wide",
 )
 
-# --- Mode switch --------------------------------------------------------------------
 
-# A handoff (e.g. "Use in Image Generation") stages the new mode here, because
-# the segmented control has already been instantiated by the time the button
-# inside a mode is clicked.
-pending_mode = st.session_state.pop("pending_mode", None)
-if pending_mode in MODES:
-    st.session_state["app_mode"] = pending_mode
+def _run_app() -> None:
+    # --- Mode switch ----------------------------------------------------------------
 
-preview_mode = st.session_state.get("app_mode", MODES[0])
-if preview_mode not in MODES:
-    preview_mode = MODES[0]
-if "app_mode" not in st.session_state:
-    st.session_state["app_mode"] = preview_mode
+    # A handoff (e.g. "Use in Image Generation") stages the new mode here, because
+    # the segmented control has already been instantiated by the time the button
+    # inside a mode is clicked.
+    pending_mode = st.session_state.pop("pending_mode", None)
+    if pending_mode in MODES:
+        st.session_state["app_mode"] = pending_mode
 
-ui.page_header(
-    "Canvas Copilot",
-    (
-        "Build a richly structured prompt, inspect it, then hand it straight to "
-        "the image workspace."
-        if preview_mode == "Prompt Generation"
-        else "Describe anything. Attach references when you want control. Paint it."
-    ),
-    badges=(
-        (providers.PROVIDER_LABEL, ":material/cloud:", "blue"),
+    preview_mode = st.session_state.get("app_mode", MODES[0])
+    if preview_mode not in MODES:
+        preview_mode = MODES[0]
+    if "app_mode" not in st.session_state:
+        st.session_state["app_mode"] = preview_mode
+
+    ui.page_header(
+        "Canvas Copilot",
         (
-            "gpt-6-luna" if preview_mode == "Prompt Generation" else "GPT Image",
-            ":material/model_training:",
-            "violet",
+            "Build a richly structured prompt, inspect it, then hand it straight to "
+            "the image workspace."
+            if preview_mode == "Prompt Generation"
+            else "Describe anything. Attach references when you want control. Paint it."
         ),
-        (preview_mode, ":material/tune:", "gray"),
-    ),
-)
+        badges=(
+            (providers.PROVIDER_LABEL, ":material/cloud:", "blue"),
+            (
+                "gpt-6-luna" if preview_mode == "Prompt Generation" else "GPT Image",
+                ":material/model_training:",
+                "violet",
+            ),
+            (preview_mode, ":material/tune:", "gray"),
+        ),
+    )
 
-mode = st.segmented_control(
-    "Mode",
-    MODES,
-    key="app_mode",
-    required=True,
-    label_visibility="collapsed",
-    help="Pick what Canvas Copilot should help you do.",
-)
+    mode = st.segmented_control(
+        "Mode",
+        MODES,
+        key="app_mode",
+        required=True,
+        label_visibility="collapsed",
+        help="Pick what Canvas Copilot should help you do.",
+    )
 
-# --- Provider context ---------------------------------------------------------------
+    # --- Provider context -----------------------------------------------------------
 
-api_key = providers.get_api_key()
-if not api_key:
-    st.error(providers.missing_key_message())
-    # st.stop() halts a real session right here; in bare-mode imports it is a
-    # no-op, so the context stays unset and dispatch below is skipped.
-    st.stop()
-    ctx = None
-else:
-    ctx = providers.build_context(api_key)
-
-# --- Dispatch -----------------------------------------------------------------------
-
-if ctx:
-    if mode == "Prompt Generation":
-        prompt_generation.render(ctx)
+    api_key = providers.get_api_key()
+    if not api_key:
+        st.error(providers.missing_key_message())
+        # st.stop() halts a real session right here; in bare-mode imports it is a
+        # no-op, so the context stays unset and dispatch below is skipped.
+        st.stop()
+        ctx = None
     else:
-        image_generation.render(ctx)
+        ctx = providers.build_context(api_key)
+
+    # --- Dispatch -------------------------------------------------------------------
+
+    if ctx:
+        if mode == "Prompt Generation":
+            prompt_generation.render(ctx)
+        else:
+            image_generation.render(ctx)
+
+
+# The password gate runs before any app state or API client exists. It fails
+# closed when APP_PASSWORD is absent, so a public deployment can never fall
+# through to the app by accident.
+if not auth.require_authentication():
+    st.stop()
+else:
+    _run_app()
