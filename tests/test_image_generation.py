@@ -396,6 +396,73 @@ class TestEvolinkModelMenus:
         assert self._selectbox(at, "Format").options == ["PNG", "JPEG", "WEBP"]
 
 
+class TestImageGenerationReferencePersistence:
+    """Uploaded references stay attached when the model selection changes."""
+
+    APP_PATH = Path(__file__).resolve().parents[1] / "src" / "canvas_copilot" / "app.py"
+
+    def _open_app(self, monkeypatch):
+        from streamlit.testing.v1 import AppTest
+
+        monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
+        monkeypatch.setenv("APP_PASSWORD", TEST_APP_PASSWORD)
+        at = AppTest.from_file(str(self.APP_PATH))
+        at.run(timeout=15)
+        login_app(at)
+        return at
+
+    def test_uploaded_references_survive_model_switches(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run(timeout=15)
+        assert [file.name for file in at.file_uploader[0].value] == ["reference.png"]
+
+        for model_id in ("gemini-nano-banana-2.1", "mj-v8.2", "gpt-image-2.6-flare"):
+            at.selectbox(key="ig_model_id").set_value(model_id).run(timeout=15)
+            assert not at.exception
+            assert [file.name for file in at.file_uploader[0].value] == ["reference.png"]
+            assert at.text_area(key="image_gen_prompt").value == "a quiet harbor"
+
+    def test_preserved_reference_is_sent_after_switching_models(self, monkeypatch) -> None:
+        uploads: list[dict] = []
+        payloads: list[dict] = []
+        completed = {
+            "id": "task-1",
+            "status": "completed",
+            "progress": 100,
+            "results": ["https://files.example/one.png"],
+        }
+
+        def fake_upload(api_key, image_bytes, image_mime, file_name=None):
+            uploads.append({"name": file_name, "mime": image_mime, "bytes": image_bytes})
+            return f"https://files.evolink.ai/{file_name}"
+
+        def fake_create(api_key, payload):
+            payloads.append(payload)
+            return {"id": "task-1", "status": "pending"}
+
+        monkeypatch.setattr(ev, "upload_image", fake_upload)
+        monkeypatch.setattr(ev, "create_generation_task", fake_create)
+        monkeypatch.setattr(ev, "poll_task", lambda fetch_task, task_id, **kwargs: completed)
+        monkeypatch.setattr(ev, "download_image", lambda url: PNG_1X1)
+        fake_ctx = providers.ProviderContext(api_key="test-key", client=SimpleNamespace())
+        monkeypatch.setattr(providers, "build_context", lambda api_key: fake_ctx)
+
+        at = self._open_app(monkeypatch)
+        at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run(timeout=15)
+        at.selectbox(key="ig_model_id").set_value("gemini-nano-banana-2.1").run(timeout=15)
+
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+
+        assert not at.exception
+        assert not at.error
+        assert uploads == [{"name": "reference.png", "mime": "image/png", "bytes": PNG_1X1}]
+        assert payloads[0]["model"] == "gemini-nano-banana-2.1"
+        assert payloads[0]["image_urls"] == ["https://files.evolink.ai/reference.png"]
+        assert at.session_state["last_images"] == [PNG_1X1]
+
+
 class TestEvolinkGenerateFlow:
     """Evolink end-to-end flow via streamlit.testing — fake task API, no network."""
 

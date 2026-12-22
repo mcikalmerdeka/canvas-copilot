@@ -57,10 +57,14 @@ def _render_reference_card(spec) -> list:
 
     with st.container(border=True):
         ui.section("Reference images", "Optional. Attach references for style, subject, or composition.")
+        # Stable key: an unkeyed uploader's identity includes its parameters,
+        # and the model-specific help text changes when the model changes —
+        # which would reset the widget and drop the uploaded references.
         reference_files = st.file_uploader(
             "Reference images",
             type=["png", "jpg", "jpeg", "webp"],
             accept_multiple_files=True,
+            key="image_gen_reference_files",
             help=reference_help,
             label_visibility="collapsed",
         )
