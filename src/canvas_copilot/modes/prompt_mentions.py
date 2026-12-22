@@ -130,6 +130,27 @@ def insert_mention(
     return f"{before}{insertion}{after}", start + len(insertion)
 
 
+def _tidy_removed_mentions_spacing(text: str) -> str:
+    """Collapse whitespace left behind after deleting mention tokens."""
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"[ \t]+([.,!?;:)])", r"\1", text)
+    text = re.sub(r"([(\[])[ \t]+", r"\1", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n[ \t]+", "\n", text)
+    return text.strip(" \t")
+
+
+def remove_mentions(prompt: str, names: Sequence[str]) -> str:
+    """Remove every boundary-valid `@name` mention and tidy leftover spacing."""
+    compiled = _known_pattern(names)
+    if compiled is None:
+        return prompt
+    pattern, _ = compiled
+    if not pattern.search(prompt):
+        return prompt
+    return _tidy_removed_mentions_spacing(pattern.sub("", prompt))
+
+
 def missing_mentions(
     prompt: str,
     names: Sequence[str],

@@ -80,6 +80,7 @@ def _on_prompt_editor_change() -> None:
     if cursor is not None:
         st.session_state["ig_prompt_cursor"] = cursor
     st.session_state["ig_pending_mentions"] = []
+    st.session_state["ig_pending_removals"] = []
 
 
 def _queue_pending_mentions(names: Sequence[str]) -> None:
@@ -94,6 +95,31 @@ def _queue_pending_mentions(names: Sequence[str]) -> None:
     )
 
 
+def _queue_pending_removals(
+    removed_names: Sequence[str],
+    remaining_names: Sequence[str],
+) -> None:
+    """Queue mentions for deleted references, keeping names still attached."""
+    remaining = {name.casefold() for name in remaining_names if name}
+    pending = list(st.session_state.get("ig_pending_removals", []))
+    seen = {name.casefold() for name in pending}
+    added = False
+    for name in removed_names:
+        if not name:
+            continue
+        key = name.casefold()
+        if key in remaining or key in seen:
+            continue
+        pending.append(name)
+        seen.add(key)
+        added = True
+    if added:
+        st.session_state["ig_pending_removals"] = pending
+        st.session_state["ig_pending_mentions_id"] = (
+            int(st.session_state.get("ig_pending_mentions_id", 0)) + 1
+        )
+
+
 def _insert_mention(name: str) -> None:
     """Insert one reference mention at the prompt caret or replace selection."""
     prompt = st.session_state.get("image_gen_prompt", "")
@@ -103,13 +129,28 @@ def _insert_mention(name: str) -> None:
 
 
 def _on_reference_upload_change() -> None:
-    """Queue mentions for newly uploaded reference files."""
+    """Queue mentions for added uploads and removals for deleted uploads."""
     files = st.session_state.get("image_gen_reference_files") or []
     _remember_reference_names([file.name for file in files])
     previous_ids = set(st.session_state.get("ig_reference_synced_ids", []))
-    new_names = [file.name for file in files if file.file_id not in previous_ids]
+    previous_names_by_id = dict(st.session_state.get("ig_reference_file_names", {}))
+    current_names_by_id = {file.file_id: file.name for file in files}
+    new_names = [
+        name for file_id, name in current_names_by_id.items()
+        if file_id not in previous_ids
+    ]
+    removed_names = [
+        name for file_id, name in previous_names_by_id.items()
+        if file_id not in current_names_by_id
+    ]
+    handoff_image = st.session_state.get("handoff_image")
+    remaining_names = list(current_names_by_id.values())
+    if handoff_image and handoff_image.get("name"):
+        remaining_names.append(handoff_image["name"])
     _queue_pending_mentions(new_names)
-    st.session_state["ig_reference_synced_ids"] = [file.file_id for file in files]
+    _queue_pending_removals(removed_names, remaining_names)
+    st.session_state["ig_reference_synced_ids"] = list(current_names_by_id)
+    st.session_state["ig_reference_file_names"] = current_names_by_id
 
 
 def _render_mention_button(name: str, key: str) -> None:
@@ -193,7 +234,12 @@ def _render_reference_section(spec) -> tuple[list, bool]:
                 icon=":material/close:",
                 width="stretch",
             ):
+                handoff_name = handoff_image["name"]
                 st.session_state.pop("handoff_image", None)
+                _queue_pending_removals(
+                    [handoff_name],
+                    [file.name for file in reference_files or []],
+                )
                 remove_handoff = True
 
     return reference_files, remove_handoff
@@ -218,6 +264,7 @@ def _render_prompt_composer(spec) -> list:
                 placeholder="A quiet harbor at dawn, fishing boats resting on glassy water…",
                 cursor=_normalize_cursor(st.session_state.get("ig_prompt_cursor")),
                 pending_mentions=st.session_state.get("ig_pending_mentions", []),
+                pending_removals=st.session_state.get("ig_pending_removals", []),
                 pending_id=int(st.session_state.get("ig_pending_mentions_id", 0)),
                 on_change=_on_prompt_editor_change,
             )

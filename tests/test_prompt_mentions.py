@@ -81,6 +81,33 @@ class TestInsertMention:
         )
 
 
+class TestRemoveMentions:
+    def test_removes_mention_and_tidies_whitespace(self) -> None:
+        assert pm.remove_mentions("change @ref.png here", ["ref.png"]) == "change here"
+        assert pm.remove_mentions("@ref.png hello", ["ref.png"]) == "hello"
+        assert pm.remove_mentions("hello @ref.png", ["ref.png"]) == "hello"
+        assert pm.remove_mentions("replace @ref.png.", ["ref.png"]) == "replace."
+
+    def test_removes_every_occurrence_case_insensitively(self) -> None:
+        assert pm.remove_mentions("use @Ref.PNG and @ref.png.", ["ref.png"]) == "use and."
+
+    def test_removes_only_named_mentions(self) -> None:
+        assert pm.remove_mentions(
+            "keep @other.png and @ref.png", ["ref.png"]
+        ) == "keep @other.png and"
+
+    def test_leaves_boundary_invalid_text_untouched(self) -> None:
+        prompt = "email name@ref.png keep @ref.png.bak"
+        assert pm.remove_mentions(prompt, ["ref.png"]) == prompt
+
+    def test_handles_multiple_names_and_newlines(self) -> None:
+        prompt = "line1\n@one.png line2 @two.png."
+        assert pm.remove_mentions(prompt, ["one.png", "two.png"]) == "line1\nline2."
+
+    def test_only_mention_leaves_empty_prompt(self) -> None:
+        assert pm.remove_mentions("@ref.png", ["ref.png"]) == ""
+
+
 class TestMissingMentions:
     def test_lists_unique_unmatched_tokens_in_first_appearance_order(self) -> None:
         prompt = "use @ghost.png and @missing.jpg and @ghost.png"

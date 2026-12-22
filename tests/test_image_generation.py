@@ -615,15 +615,21 @@ class TestImagePromptMentionGeneration:
         assert uploads == [] and payloads == []
         assert "last_images" not in at.session_state
 
-    def test_removing_upload_blocks_leftover_mention(self, monkeypatch) -> None:
+    def test_removing_upload_removes_mention_from_prompt(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
         uploads, payloads = self._install_fake_generation(monkeypatch)
+        set_image_prompt(at, "change this")
+        at.run(timeout=15)
         at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
         apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == "change this @reference.png"
         at.file_uploader[0].clear().run(timeout=15)
+        assert at.session_state["ig_pending_removals"] == ["reference.png"]
+        apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == "change this"
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
-        assert any("@reference.png" in warning.value for warning in at.warning)
-        assert uploads == [] and payloads == []
+        assert payloads and payloads[0]["prompt"] == "change this"
+        assert uploads == []
 
     def test_resolved_prompt_is_sent_and_stored_after_model_switch(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
@@ -681,22 +687,28 @@ class TestImagePromptMentionGeneration:
         assert any("2048" in error.value for error in at.error)
         assert payloads == []
 
-    def test_removing_unusual_filenames_blocks_leftover_mentions(self, monkeypatch) -> None:
+    def test_removing_unusual_filenames_removes_mentions(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
         uploads, payloads = self._install_fake_generation(monkeypatch)
+        set_image_prompt(at, "keep this")
+        at.run(timeout=15)
         at.file_uploader[0].set_value([
             ("my photo (1).png", PNG_1X1, "image/png"),
             ("写真.png", PNG_1X1, "image/png"),
         ]).run(timeout=15)
         apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == (
+            "keep this @my photo (1).png @写真.png"
+        )
         at.file_uploader[0].clear().run(timeout=15)
-        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
-        warning = " ".join(warning.value for warning in at.warning)
-        assert "@my photo (1).png" in warning
-        assert "@写真.png" in warning
-        assert uploads == [] and payloads == []
+        assert at.session_state["ig_pending_removals"] == [
+            "my photo (1).png", "写真.png",
+        ]
+        apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == "keep this"
+        assert payloads == []
 
-    def test_removed_handoff_with_spaces_blocks_leftover_mention(self, monkeypatch) -> None:
+    def test_removed_handoff_with_spaces_removes_mention(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
         uploads, payloads = self._install_fake_generation(monkeypatch)
         at.session_state["handoff_image"] = {
@@ -706,10 +718,10 @@ class TestImagePromptMentionGeneration:
         set_image_prompt(at, "EDIT @my source (1).png")
         at.run(timeout=15)
         next(button for button in at.button if button.label == "Remove attached image").click().run(timeout=15)
-        assert at.session_state["image_gen_prompt"] == "EDIT @my source (1).png"
-        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
-        assert any("@my source (1).png" in warning.value for warning in at.warning)
-        assert uploads == [] and payloads == []
+        assert at.session_state["ig_pending_removals"] == ["my source (1).png"]
+        apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == "EDIT"
+        assert payloads == []
 
 
 class TestEvolinkGenerateFlow:

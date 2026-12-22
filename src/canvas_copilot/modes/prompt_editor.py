@@ -98,6 +98,24 @@ export default function (component) {
     const insertion = prefix + "@" + name + suffix;
     return { value: before + insertion + after, caret: start + insertion.length };
   };
+  const removeMentions = (text, names) => {
+    const unique = Array.from(new Set(names.filter(Boolean))).sort(
+      (a, b) => b.length - a.length,
+    );
+    if (!unique.length) return text;
+    const alternation = unique.map(escapeRegExp).join("|");
+    const source =
+      "(?<![A-Za-z0-9_.@-])@(?:" + alternation +
+      ")(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9])";
+    if (!new RegExp(source, "i").test(text)) return text;
+    let cleaned = text.replace(new RegExp(source, "gi"), "");
+    cleaned = cleaned.replace(/[ \t]{2,}/g, " ");
+    cleaned = cleaned.replace(/[ \t]+([.,!?;:)])/g, "$1");
+    cleaned = cleaned.replace(/([(\[])[ \t]+/g, "$1");
+    cleaned = cleaned.replace(/[ \t]+\n/g, "\n");
+    cleaned = cleaned.replace(/\n[ \t]+/g, "\n");
+    return cleaned.replace(/^[ \t]+|[ \t]+$/g, "");
+  };
 
   const serverValue = String(data?.value ?? "");
   const previousServerValue = textarea.dataset.serverValue;
@@ -120,15 +138,25 @@ export default function (component) {
 
   let lastCommitted = JSON.stringify({ value: serverValue, cursor });
 
-  // Apply mentions queued by Python (uploads) against the local textarea value
-  // and caret, so uncommitted text is never discarded by the uploader rerun.
+  // Apply mentions queued by Python (uploads / removals) against the local
+  // textarea value and caret, so uncommitted text is never discarded.
+  const pendingRemovals = Array.isArray(data?.pending_removals)
+    ? data.pending_removals.filter(Boolean)
+    : [];
   const pendingNames = Array.isArray(data?.pending_mentions)
     ? data.pending_mentions.filter(Boolean)
     : [];
   const pendingId = String(data?.pending_id ?? "");
-  if (pendingNames.length && textarea.dataset.pendingId !== pendingId) {
+  if (
+    (pendingNames.length || pendingRemovals.length)
+    && textarea.dataset.pendingId !== pendingId
+  ) {
     let value = textarea.value;
     let selection = readSelection();
+    if (pendingRemovals.length) {
+      value = removeMentions(value, pendingRemovals);
+      selection = clampCursor(selection, value.length);
+    }
     for (const name of pendingNames) {
       const inserted = insertMention(value, name, selection);
       value = inserted.value;
@@ -221,6 +249,7 @@ def prompt_editor(
     placeholder: str = "",
     cursor: dict[str, int] | None = None,
     pending_mentions: list[str] | None = None,
+    pending_removals: list[str] | None = None,
     pending_id: int = 0,
     key: str = PROMPT_EDITOR_KEY,
     on_change: Callable[[], None] | None = None,
@@ -239,6 +268,7 @@ def prompt_editor(
             "placeholder": placeholder,
             "cursor": cursor,
             "pending_mentions": list(pending_mentions or []),
+            "pending_removals": list(pending_removals or []),
             "pending_id": pending_id,
         },
         on_editor_change=on_change or (lambda: None),

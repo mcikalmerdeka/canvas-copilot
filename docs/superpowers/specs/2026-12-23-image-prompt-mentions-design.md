@@ -44,7 +44,7 @@ The prompt caption explains that `@filename` points to a specific reference imag
 - **New uploads auto-insert:** when a user drops/selects new file(s), each filename is appended once to the end of the prompt as `@filename` if that mention is not already present. Existing prompt text and spacing are preserved; tokens are separated by a single space. The user can move the token anywhere in the sentence afterward.
 - **Click-to-insert chips:** every attached reference (uploaded or handed off) has a `@filename` button. Clicking appends the mention to the end of the prompt if absent. When the mention is already present in the prompt, the button is disabled.
 - **Handoff images:** arriving from Prompt Generation attaches the image but never rewrites the prompt automatically. Its `@filename` button still works. Handoff images remain attached until removed.
-- **Removing references:** removing an attached file does not edit the prompt text. Any leftover `@filename` is treated as an unmatched mention on Generate, per the validation rules below.
+- **Removing references:** removing an attached upload (via the uploader's file-remove button) or the handed-off image automatically removes every boundary-valid `@filename` mention for that reference from the prompt and tidies leftover whitespace. A name still attached through another reference is not removed. Mentions typed manually without ever attaching a file remain subject to the unmatched-mention validation.
 - **Multiple files:** tokens are appended in upload order. Re-uploading a file whose mention is still in the prompt does not duplicate the token.
 
 ### Model switching
@@ -135,7 +135,7 @@ Native `st.text_area` exposes only the full string, so Python cannot know where 
 ### View and state changes: `src/canvas_copilot/modes/image_views.py`
 
 - Replace `_render_prompt_card` + `_render_reference_card` with one composer card; keep the existing widget keys `image_gen_prompt` and `image_gen_reference_files`.
-- Add callback `_on_reference_upload_change()` on the uploader. It reads the keyed uploader value, compares `UploadedFile.file_id`s against `st.session_state["ig_reference_synced_ids"]`, queues newly seen filenames in `ig_pending_mentions` (with an incrementing `ig_pending_mentions_id`) so the editor inserts them at the live local caret, and stores the current file-id list back. Removals simply shrink the stored list so re-uploading a file counts as new again (duplicate protection still comes from `append_mention`). Uploaded and handed-off filenames are also recorded in `st.session_state["ig_reference_known_names"]` so removal validation works for every valid filename, including spaces and non-ASCII characters.
+- Add callback `_on_reference_upload_change()` on the uploader. It reads the keyed uploader value, compares `UploadedFile.file_id`s against `st.session_state["ig_reference_synced_ids"]` and tracks id-to-name state in `ig_reference_file_names`: newly seen filenames are queued in `ig_pending_mentions` (inserted by the editor at the live local caret), while filenames of removed uploads are queued in `ig_pending_removals` unless another active reference still has that name. Removed ids leave the stored list so re-uploading a file counts as new again (duplicate protection comes from `append_mention`). Uploaded and handed-off filenames are also recorded in `st.session_state["ig_reference_known_names"]` so manual leftover mentions of unusual filenames stay validatable.
 - Add callback `_on_prompt_editor_change()` that copies the editor's committed `value`/`cursor` into `image_gen_prompt`/`ig_prompt_cursor` and clears processed pending mentions.
 - Add callback `_insert_mention(name: str)` used by each `@filename` button; it inserts at `ig_prompt_cursor` via `insert_mention` (replacing any selection) and updates the cursor.
 - Render the reference controls before the prompt editor in script order (while preserving prompt-above-references visual order via Streamlit containers/placeholders), and pass the current cursor/pending mentions down through component `data`.
@@ -162,7 +162,7 @@ Update the Image Generation feature bullet in `README.md` to mention the unified
 
 - Prompt with no mentions and attached references behaves exactly as before.
 - Prompt with mentions but no attached references blocks with every unmatched mention listed.
-- Removing a file whose mention stays in the prompt blocks until the file is re-attached or the token is fixed/removed.
+- Removing a file removes its mention tokens from the prompt automatically; manually typed mentions of never-attached filenames still block until fixed.
 - Mention matching handles case differences, spaces, regex metacharacters, sentence punctuation after the filename, and overlapping names.
 - Repeated mentions of one reference all resolve to the same ordinal.
 - Handoff + uploaded references: handoff is always reference image 1; no auto-insert on handoff arrival.
@@ -176,7 +176,7 @@ Update the Image Generation feature bullet in `README.md` to mention the unified
   - Clicking an attached reference's `@filename` button inserts the mention; button is disabled when already present.
   - References and prompt survive model switches without duplicate mention insertion.
   - Handoff image stays attached without prompt rewrite and its `@filename` button works.
-  - Removing an upload leaves the prompt token and blocks Generate with a warning naming the missing mention and no API calls.
+  - Removing an upload/handoff removes its `@filename` mention from the prompt and preserves surrounding text.
   - Generation after model switch sends the resolved prompt (`reference image 1 (reference.png)`) in the Evolink payload and `last_prompt`.
   - Handoff + upload ordering maps to `reference image 1` for handoff and `reference image 2` for the upload.
   - Existing offline suite passes: `uv run pytest -m "not integration" -q`.

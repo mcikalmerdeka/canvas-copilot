@@ -31,16 +31,33 @@ def set_image_prompt(
     at.session_state["ig_prompt_cursor"] = {"start": cursor[0], "end": cursor[1]}
     if "ig_pending_mentions" in at.session_state:
         at.session_state["ig_pending_mentions"] = []
+    if "ig_pending_removals" in at.session_state:
+        at.session_state["ig_pending_removals"] = []
 
 
 def apply_pending_mentions(at) -> None:
-    """Simulate the prompt editor's client-side pending mention insertion in AppTest."""
+    """Simulate the prompt editor's client-side pending edits in AppTest."""
     from canvas_copilot.modes import prompt_mentions as pm
+
+    try:
+        pending_removals = list(at.session_state["ig_pending_removals"])
+    except KeyError:
+        pending_removals = []
+    if pending_removals:
+        prompt = (
+            at.session_state["image_gen_prompt"]
+            if "image_gen_prompt" in at.session_state
+            else ""
+        )
+        at.session_state["image_gen_prompt"] = pm.remove_mentions(
+            prompt, pending_removals
+        )
+        at.session_state["ig_pending_removals"] = []
 
     try:
         pending = list(at.session_state["ig_pending_mentions"])
     except KeyError:
-        return
+        pending = []
     if not pending:
         return
     prompt = (
