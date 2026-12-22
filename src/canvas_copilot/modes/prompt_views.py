@@ -630,6 +630,7 @@ def _render_result(capability: str, fmt: dict[str, object]) -> None:
         ):
             st.session_state["pending_mode"] = "Image Generation"
             st.session_state["image_gen_prompt"] = result
+            st.session_state.pop("ig_prompt_cursor", None)
             handoff_image = st.session_state.get("pg_result_image")
             if handoff_image:
                 st.session_state["pending_handoff_image"] = handoff_image

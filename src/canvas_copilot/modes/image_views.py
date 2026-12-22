@@ -15,6 +15,7 @@ import streamlit as st
 from canvas_copilot import ui
 from canvas_copilot.core import model_registry as mr
 from canvas_copilot.modes import image_generation as ig
+from canvas_copilot.modes import prompt_editor as pe
 from canvas_copilot.modes import prompt_mentions as pm
 
 logger = ig.logger
@@ -35,21 +36,79 @@ def _remember_reference_names(names: Sequence[str]) -> None:
             seen.add(key)
 
 
+def _editor_state() -> dict:
+    state = st.session_state.get(pe.PROMPT_EDITOR_KEY)
+    if isinstance(state, dict):
+        editor = state.get("editor")
+        if isinstance(editor, dict):
+            return editor
+    return {}
+
+
+def _normalize_cursor(raw) -> dict[str, int] | None:
+    if not isinstance(raw, dict):
+        return None
+    start = raw.get("start")
+    end = raw.get("end", start)
+    if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+        return None
+    start_int = max(0, int(start))
+    end_int = max(0, int(end))
+    if start_int > end_int:
+        start_int, end_int = end_int, start_int
+    return {"start": start_int, "end": end_int}
+
+
+def _current_prompt_selection() -> tuple[int, int] | None:
+    cursor = _normalize_cursor(st.session_state.get("ig_prompt_cursor"))
+    if cursor is None:
+        return None
+    return cursor["start"], cursor["end"]
+
+
+def _set_prompt_cursor(caret: int) -> None:
+    st.session_state["ig_prompt_cursor"] = {"start": caret, "end": caret}
+
+
+def _on_prompt_editor_change() -> None:
+    """Sync the component's committed value and caret into canonical session keys."""
+    editor = _editor_state()
+    value = editor.get("value")
+    if isinstance(value, str):
+        st.session_state["image_gen_prompt"] = value
+    cursor = _normalize_cursor(editor.get("cursor"))
+    if cursor is not None:
+        st.session_state["ig_prompt_cursor"] = cursor
+    st.session_state["ig_pending_mentions"] = []
+
+
+def _queue_pending_mentions(names: Sequence[str]) -> None:
+    """Queue upload mentions for the editor JS to insert at the live caret."""
+    if not names:
+        return
+    pending = list(st.session_state.get("ig_pending_mentions", []))
+    pending.extend(names)
+    st.session_state["ig_pending_mentions"] = pending
+    st.session_state["ig_pending_mentions_id"] = (
+        int(st.session_state.get("ig_pending_mentions_id", 0)) + 1
+    )
+
+
 def _insert_mention(name: str) -> None:
-    """Append one reference mention to the prompt from a chip button callback."""
+    """Insert one reference mention at the prompt caret or replace selection."""
     prompt = st.session_state.get("image_gen_prompt", "")
-    st.session_state["image_gen_prompt"] = pm.append_mention(prompt, name)
+    updated, caret = pm.insert_mention(prompt, name, _current_prompt_selection())
+    st.session_state["image_gen_prompt"] = updated
+    _set_prompt_cursor(caret)
 
 
 def _on_reference_upload_change() -> None:
-    """Auto-insert mentions only for newly uploaded reference files."""
+    """Queue mentions for newly uploaded reference files."""
     files = st.session_state.get("image_gen_reference_files") or []
     _remember_reference_names([file.name for file in files])
     previous_ids = set(st.session_state.get("ig_reference_synced_ids", []))
     new_names = [file.name for file in files if file.file_id not in previous_ids]
-    if new_names:
-        prompt = st.session_state.get("image_gen_prompt", "")
-        st.session_state["image_gen_prompt"] = pm.append_new_mentions(prompt, new_names)
+    _queue_pending_mentions(new_names)
     st.session_state["ig_reference_synced_ids"] = [file.file_id for file in files]
 
 
@@ -61,7 +120,7 @@ def _render_mention_button(name: str, key: str) -> None:
         on_click=_insert_mention,
         args=(name,),
         disabled=pm.contains_mention(prompt, name),
-        help="Append this reference mention to the prompt.",
+        help="Insert this reference mention at the prompt cursor.",
         width="stretch",
     )
 
@@ -154,12 +213,13 @@ def _render_prompt_composer(spec) -> list:
         with reference_slot:
             reference_files, remove_handoff = _render_reference_section(spec)
         with prompt_slot:
-            st.text_area(
-                "Prompt",
-                key="image_gen_prompt",
+            pe.prompt_editor(
+                value=st.session_state.get("image_gen_prompt", ""),
                 placeholder="A quiet harbor at dawn, fishing boats resting on glassy water…",
-                height=220,
-                label_visibility="collapsed",
+                cursor=_normalize_cursor(st.session_state.get("ig_prompt_cursor")),
+                pending_mentions=st.session_state.get("ig_pending_mentions", []),
+                pending_id=int(st.session_state.get("ig_pending_mentions_id", 0)),
+                on_change=_on_prompt_editor_change,
             )
         # Rerun only after the prompt textarea rendered this pass, otherwise
         # Streamlit drops its widget state when the run stops early.

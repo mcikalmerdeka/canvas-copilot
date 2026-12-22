@@ -174,4 +174,4 @@ def test_use_in_image_generation_hands_off_prompt_and_mode(monkeypatch) -> None:
     assert not at.exception
     assert at.session_state["app_mode"] == "Image Generation"
     assert at.session_state["image_gen_prompt"] == "FAKE PROMPT OUTPUT"
-    assert at.text_area(key="image_gen_prompt").value == "FAKE PROMPT OUTPUT"
+    assert at.session_state["image_gen_prompt"] == "FAKE PROMPT OUTPUT"
