@@ -87,6 +87,49 @@ def append_new_mentions(prompt: str, names: Sequence[str]) -> str:
     return prompt
 
 
+_OPENING_PUNCTUATION = "([{\"'"
+_CLOSING_PUNCTUATION = ".,!?;:)]}\"'"
+
+
+def insert_mention(
+    prompt: str,
+    name: str,
+    selection: tuple[int, int] | None = None,
+) -> tuple[str, int]:
+    """Insert `@name` at `selection`, replacing selected text; return (prompt, caret).
+
+    With no known selection, falls back to the historical append-at-end
+    behavior. Whitespace is added on either side only when needed to keep the
+    token from gluing to adjacent words.
+    """
+    if selection is None:
+        updated = append_mention(prompt, name)
+        return updated, len(updated)
+
+    length = len(prompt)
+    start = max(0, min(int(selection[0]), length))
+    end = max(0, min(int(selection[1]), length))
+    if start > end:
+        start, end = end, start
+    if contains_mention(prompt, name):
+        return prompt, start
+
+    before = prompt[:start]
+    after = prompt[end:]
+    prefix = (
+        " "
+        if before and not before[-1].isspace() and before[-1] not in _OPENING_PUNCTUATION
+        else ""
+    )
+    suffix = (
+        " "
+        if after and not after[0].isspace() and after[0] not in _CLOSING_PUNCTUATION
+        else ""
+    )
+    insertion = f"{prefix}{mention_token(name)}{suffix}"
+    return f"{before}{insertion}{after}", start + len(insertion)
+
+
 def missing_mentions(
     prompt: str,
     names: Sequence[str],

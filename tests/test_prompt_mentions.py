@@ -38,6 +38,49 @@ class TestAppendMention:
         assert pm.append_new_mentions(prompt, ["one.png", "two.png"]) == "use @one.png @two.png"
 
 
+class TestInsertMention:
+    def test_inserts_at_caret_with_surrounding_spacing(self) -> None:
+        assert pm.insert_mention("hello world", "ref.png", (5, 5)) == (
+            "hello @ref.png world",
+            14,
+        )
+        assert pm.insert_mention("hello world", "ref.png", (6, 6)) == (
+            "hello @ref.png world",
+            15,
+        )
+
+    def test_replaces_the_selected_text(self) -> None:
+        assert pm.insert_mention("change X here", "ref.png", (7, 8)) == (
+            "change @ref.png here",
+            15,
+        )
+
+    def test_does_not_duplicate_an_existing_mention(self) -> None:
+        assert pm.insert_mention("use @ref.png", "ref.png", (0, 0)) == (
+            "use @ref.png",
+            0,
+        )
+
+    def test_falls_back_to_appending_when_selection_is_unknown(self) -> None:
+        assert pm.insert_mention("hello", "ref.png", None) == (
+            "hello @ref.png",
+            len("hello @ref.png"),
+        )
+        assert pm.insert_mention("", "ref.png", None) == ("@ref.png", len("@ref.png"))
+
+    def test_clamps_out_of_range_selection(self) -> None:
+        assert pm.insert_mention("hello", "ref.png", (-5, 99)) == (
+            "@ref.png",
+            len("@ref.png"),
+        )
+
+    def test_does_not_add_a_trailing_space_before_punctuation(self) -> None:
+        assert pm.insert_mention("hello.", "ref.png", (5, 5)) == (
+            "hello @ref.png.",
+            14,
+        )
+
+
 class TestMissingMentions:
     def test_lists_unique_unmatched_tokens_in_first_appearance_order(self) -> None:
         prompt = "use @ghost.png and @missing.jpg and @ghost.png"

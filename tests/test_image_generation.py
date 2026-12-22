@@ -15,7 +15,7 @@ import canvas_copilot.core.evolink_api as ev
 import canvas_copilot.core.model_registry as mr
 import canvas_copilot.modes.image_generation as ig
 from canvas_copilot.settings import providers
-from conftest import TEST_APP_PASSWORD, login_app
+from conftest import TEST_APP_PASSWORD, apply_pending_mentions, login_app, set_image_prompt
 
 COMPLETED_TASK = {
     "id": "task-unified-1",
@@ -414,14 +414,15 @@ class TestImageGenerationReferencePersistence:
     def test_uploaded_references_survive_model_switches(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
         at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
-        at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run(timeout=15)
+        set_image_prompt(at, "a quiet harbor")
+        at.run(timeout=15)
         assert [file.name for file in at.file_uploader[0].value] == ["reference.png"]
 
         for model_id in ("gemini-nano-banana-2.1", "mj-v8.2", "gpt-image-2.6-flare"):
             at.selectbox(key="ig_model_id").set_value(model_id).run(timeout=15)
             assert not at.exception
             assert [file.name for file in at.file_uploader[0].value] == ["reference.png"]
-            assert at.text_area(key="image_gen_prompt").value == "a quiet harbor"
+            assert at.session_state["image_gen_prompt"] == "a quiet harbor"
 
     def test_preserved_reference_is_sent_after_switching_models(self, monkeypatch) -> None:
         uploads: list[dict] = []
@@ -450,7 +451,8 @@ class TestImageGenerationReferencePersistence:
 
         at = self._open_app(monkeypatch)
         at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
-        at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run(timeout=15)
+        set_image_prompt(at, "a quiet harbor")
+        at.run(timeout=15)
         at.selectbox(key="ig_model_id").set_value("gemini-nano-banana-2.1").run(timeout=15)
 
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
@@ -478,57 +480,88 @@ class TestImagePromptMentionsUI:
         login_app(at)
         return at
 
-    def test_uploading_reference_auto_inserts_mention_at_end_of_prompt(self, monkeypatch) -> None:
+    def test_uploading_reference_auto_inserts_mention_at_prompt_cursor(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
-        at.text_area(key="image_gen_prompt").set_value("change the character in this image").run(timeout=15)
+        set_image_prompt(at, "change the character in this image")
+        at.run(timeout=15)
         at.file_uploader[0].upload("anime_chara.png", PNG_1X1, "image/png").run(timeout=15)
-        assert at.text_area(key="image_gen_prompt").value == (
+        assert at.session_state["ig_pending_mentions"] == ["anime_chara.png"]
+        apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == (
             "change the character in this image @anime_chara.png"
         )
 
     def test_multiple_uploads_auto_insert_in_upload_order(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
-        at.text_area(key="image_gen_prompt").set_value("use").run(timeout=15)
+        set_image_prompt(at, "use")
+        at.run(timeout=15)
         at.file_uploader[0].set_value([
             ("anime_chara.png", PNG_1X1, "image/png"),
             ("character_ref.png", PNG_1X1, "image/png"),
         ]).run(timeout=15)
-        assert at.text_area(key="image_gen_prompt").value == (
+        assert at.session_state["ig_pending_mentions"] == [
+            "anime_chara.png", "character_ref.png",
+        ]
+        apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == (
             "use @anime_chara.png @character_ref.png"
         )
 
     def test_mention_chip_appends_and_disables_when_present(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
         at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
-        at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run(timeout=15)
+        set_image_prompt(at, "a quiet harbor")
+        at.run(timeout=15)
         chip = next(button for button in at.button if button.label == "@reference.png")
         assert not chip.proto.disabled
         chip.click().run(timeout=15)
-        assert at.text_area(key="image_gen_prompt").value == "a quiet harbor @reference.png"
+        assert at.session_state["image_gen_prompt"] == "a quiet harbor @reference.png"
         chip = next(button for button in at.button if button.label == "@reference.png")
         assert chip.proto.disabled
 
+    def test_upload_inserts_at_saved_cursor_replacing_selection(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        set_image_prompt(at, "change X here", cursor=(7, 8))
+        at.run(timeout=15)
+        at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == "change @reference.png here"
+        assert at.session_state["ig_prompt_cursor"] == {"start": 21, "end": 21}
+
+    def test_chip_inserts_at_saved_cursor_not_at_end(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        set_image_prompt(at, "hello world", cursor=(6, 6))
+        at.run(timeout=15)
+        chip = next(button for button in at.button if button.label == "@reference.png")
+        chip.click().run(timeout=15)
+        assert at.session_state["image_gen_prompt"] == "hello @reference.png world"
+        assert at.session_state["ig_prompt_cursor"] == {"start": 21, "end": 21}
+
     def test_model_switch_keeps_mentions_without_duplicating(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
-        at.text_area(key="image_gen_prompt").set_value("Describe").run(timeout=15)
+        set_image_prompt(at, "Describe")
+        at.run(timeout=15)
         at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
-        assert at.text_area(key="image_gen_prompt").value == "Describe @reference.png"
+        apply_pending_mentions(at)
+        assert at.session_state["image_gen_prompt"] == "Describe @reference.png"
         for model_id in ("gemini-nano-banana-2.1", "gpt-image-2.6-sunburst"):
             at.selectbox(key="ig_model_id").set_value(model_id).run(timeout=15)
             assert [file.name for file in at.file_uploader[0].value] == ["reference.png"]
-            assert at.text_area(key="image_gen_prompt").value == "Describe @reference.png"
+            assert at.session_state["image_gen_prompt"] == "Describe @reference.png"
 
     def test_handoff_image_does_not_auto_insert_but_chip_inserts(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
-        at.text_area(key="image_gen_prompt").set_value("EDIT PROMPT").run(timeout=15)
+        set_image_prompt(at, "EDIT PROMPT")
+        at.run(timeout=15)
         at.session_state["handoff_image"] = {
             "bytes": PNG_1X1, "mime": "image/png", "name": "source.png",
         }
         at.run(timeout=15)
-        assert at.text_area(key="image_gen_prompt").value == "EDIT PROMPT"
+        assert at.session_state["image_gen_prompt"] == "EDIT PROMPT"
         chip = next(button for button in at.button if button.label == "@source.png")
         chip.click().run(timeout=15)
-        assert at.text_area(key="image_gen_prompt").value == "EDIT PROMPT @source.png"
+        assert at.session_state["image_gen_prompt"] == "EDIT PROMPT @source.png"
 
 
 class TestImagePromptMentionGeneration:
@@ -575,7 +608,8 @@ class TestImagePromptMentionGeneration:
     def test_unmatched_mention_blocks_generation_with_warning(self, monkeypatch) -> None:
         at = self._open_app(monkeypatch)
         uploads, payloads = self._install_fake_generation(monkeypatch)
-        at.text_area(key="image_gen_prompt").set_value("use @ghost.png").run(timeout=15)
+        set_image_prompt(at, "use @ghost.png")
+        at.run(timeout=15)
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
         assert any("@ghost.png" in warning.value for warning in at.warning)
         assert uploads == [] and payloads == []
@@ -585,6 +619,7 @@ class TestImagePromptMentionGeneration:
         at = self._open_app(monkeypatch)
         uploads, payloads = self._install_fake_generation(monkeypatch)
         at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        apply_pending_mentions(at)
         at.file_uploader[0].clear().run(timeout=15)
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
         assert any("@reference.png" in warning.value for warning in at.warning)
@@ -597,9 +632,11 @@ class TestImagePromptMentionGeneration:
             ("anime_chara.png", PNG_1X1, "image/png"),
             ("character_ref.png", PNG_1X1, "image/png"),
         ]).run(timeout=15)
-        at.text_area(key="image_gen_prompt").set_value(
-            "change @anime_chara.png using @character_ref.png and keep @anime_chara.png"
-        ).run(timeout=15)
+        set_image_prompt(
+            at,
+            "change @anime_chara.png using @character_ref.png and keep @anime_chara.png",
+        )
+        at.run(timeout=15)
         at.selectbox(key="ig_model_id").set_value("gemini-nano-banana-2.1").run(timeout=15)
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
         assert [upload["name"] for upload in uploads] == ["anime_chara.png", "character_ref.png"]
@@ -621,9 +658,8 @@ class TestImagePromptMentionGeneration:
         }
         at.run(timeout=15)
         at.file_uploader[0].upload("ref.png", PNG_1X1, "image/png").run(timeout=15)
-        at.text_area(key="image_gen_prompt").set_value(
-            "compare @source.png with @ref.png"
-        ).run(timeout=15)
+        set_image_prompt(at, "compare @source.png with @ref.png")
+        at.run(timeout=15)
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
         assert [upload["name"] for upload in uploads] == ["source.png", "ref.png"]
         assert payloads[0]["prompt"] == (
@@ -638,7 +674,8 @@ class TestImagePromptMentionGeneration:
         at = self._open_app(monkeypatch)
         uploads, payloads = self._install_fake_generation(monkeypatch)
         at.file_uploader[0].upload("ref.png", PNG_1X1, "image/png").run(timeout=15)
-        at.text_area(key="image_gen_prompt").set_value(" ".join(["@ref.png"] * 100)).run(timeout=15)
+        set_image_prompt(at, " ".join(["@ref.png"] * 100))
+        at.run(timeout=15)
         at.selectbox(key="ig_model_id").set_value("mj-v8.2").run(timeout=15)
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
         assert any("2048" in error.value for error in at.error)
@@ -651,6 +688,7 @@ class TestImagePromptMentionGeneration:
             ("my photo (1).png", PNG_1X1, "image/png"),
             ("写真.png", PNG_1X1, "image/png"),
         ]).run(timeout=15)
+        apply_pending_mentions(at)
         at.file_uploader[0].clear().run(timeout=15)
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
         warning = " ".join(warning.value for warning in at.warning)
@@ -665,9 +703,10 @@ class TestImagePromptMentionGeneration:
             "bytes": PNG_1X1, "mime": "image/png", "name": "my source (1).png",
         }
         at.run(timeout=15)
-        at.text_area(key="image_gen_prompt").set_value("EDIT @my source (1).png").run(timeout=15)
+        set_image_prompt(at, "EDIT @my source (1).png")
+        at.run(timeout=15)
         next(button for button in at.button if button.label == "Remove attached image").click().run(timeout=15)
-        assert at.text_area(key="image_gen_prompt").value == "EDIT @my source (1).png"
+        assert at.session_state["image_gen_prompt"] == "EDIT @my source (1).png"
         next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
         assert any("@my source (1).png" in warning.value for warning in at.warning)
         assert uploads == [] and payloads == []
@@ -710,7 +749,8 @@ class TestEvolinkGenerateFlow:
         at = AppTest.from_file(str(self.APP_PATH))
         at.run(timeout=15)
         login_app(at)
-        at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run()
+        set_image_prompt(at, "a quiet harbor")
+        at.run()
         at.button[0].click().run()
         return calls, at
 

@@ -17,7 +17,7 @@ In Image Generation, reference images are uploaded in a separate card from the p
 
 ## Non-goals
 
-- Dragging files directly onto the `st.text_area` or rendering inline chips inside the text area (requires a custom JS component; rejected).
+- Dragging files directly onto the prompt editor (the native uploader remains the drop target; rejected to avoid a second file-transfer path).
 - Preserving references across switching between the app's two modes.
 - Changing Prompt Generation mode or the Prompt Refinement workspace.
 - Automatically editing prompts handed off from Prompt Generation.
@@ -31,7 +31,7 @@ The left column of Image Generation becomes one bordered card titled **Prompt** 
 
 From top to bottom inside the card:
 
-1. Prompt guidance caption and the existing `st.text_area` (`key="image_gen_prompt"`).
+1. Prompt guidance caption and a cursor-aware Custom Components v2 prompt editor (`modes/prompt_editor.py`, component key `image_gen_prompt_editor`), with canonical prompt text in `st.session_state["image_gen_prompt"]`.
 2. Model-aware reference caption describing the drag-and-drop upload zone and the current model's reference limit.
 3. The existing `st.file_uploader` (`key="image_gen_reference_files"`, accepting PNG/JPG/JPEG/WEBP, multiple files) directly beneath the prompt. Its default drag-and-drop / browse UI is the drop target.
 4. Preview grid for uploaded reference images. Each preview shows the image, its filename, and a clickable `@filename` button.
@@ -128,12 +128,17 @@ Behavior contracts:
 - `missing_mentions(prompt, names, known_names=())` returns unique unmatched mentions including the `@` prefix, in first-appearance order, preserving the first spelling. Known attached names are excluded case-insensitively. `known_names` are filenames previously attached in the composer session; mentions of those still in the prompt count as missing once they are no longer in `names`, covering filenames with spaces, punctuation, and non-ASCII characters that the generic unknown-token regex cannot parse.
 - `resolve_mentions(prompt, names)` replaces all known mentions in one pass with `reference image N (name)` using the first index for duplicate names; unknown tokens and all other text stay intact. Each canonical filename uses its own named capture group so Unicode case-insensitive matches (for example `İ`/`ı`) resolve to the matched branch without re-deriving a casefold key.
 
+### New cursor-aware prompt editor: `src/canvas_copilot/modes/prompt_editor.py`
+
+Native `st.text_area` exposes only the full string, so Python cannot know where the caret is. An inline Custom Components v2 component renders the prompt textarea, tracks `selectionStart`/`selectionEnd`, syncs `value` + `cursor` to Python via a single `editor` state on blur / Ctrl+Enter, and reconciles external Python value/cursor updates without overwriting local uncommitted text. Uploads queue `pending_mentions` with a batch id; the component inserts them client-side at the live caret (matching Python `insert_mention` spacing rules), then reports the updated value + cursor so canonical `image_gen_prompt` stays in sync. Chip clicks insert via Python using the last synced `ig_prompt_cursor` (or append at end when unknown).
+
 ### View and state changes: `src/canvas_copilot/modes/image_views.py`
 
 - Replace `_render_prompt_card` + `_render_reference_card` with one composer card; keep the existing widget keys `image_gen_prompt` and `image_gen_reference_files`.
-- Add callback `_on_reference_upload_change()` on the uploader. It reads the keyed uploader value, compares `UploadedFile.file_id`s against `st.session_state["ig_reference_synced_ids"]`, appends mentions for newly seen files in order, and stores the current file-id list back. Removals simply shrink the stored list so re-uploading a file counts as new again (duplicate protection still comes from `append_mention`). Uploaded and handed-off filenames are also recorded in `st.session_state["ig_reference_known_names"]` so removal validation works for every valid filename, including spaces and non-ASCII characters.
-- Add callback `_insert_mention(name: str)` used by each `@filename` button; it sets `st.session_state["image_gen_prompt"] = append_mention(current_prompt, name)`.
-- Render the reference controls before the prompt `text_area` in script order (while preserving prompt-above-references visual order via Streamlit containers/placeholders) so callbacks update `image_gen_prompt` before the text area is instantiated.
+- Add callback `_on_reference_upload_change()` on the uploader. It reads the keyed uploader value, compares `UploadedFile.file_id`s against `st.session_state["ig_reference_synced_ids"]`, queues newly seen filenames in `ig_pending_mentions` (with an incrementing `ig_pending_mentions_id`) so the editor inserts them at the live local caret, and stores the current file-id list back. Removals simply shrink the stored list so re-uploading a file counts as new again (duplicate protection still comes from `append_mention`). Uploaded and handed-off filenames are also recorded in `st.session_state["ig_reference_known_names"]` so removal validation works for every valid filename, including spaces and non-ASCII characters.
+- Add callback `_on_prompt_editor_change()` that copies the editor's committed `value`/`cursor` into `image_gen_prompt`/`ig_prompt_cursor` and clears processed pending mentions.
+- Add callback `_insert_mention(name: str)` used by each `@filename` button; it inserts at `ig_prompt_cursor` via `insert_mention` (replacing any selection) and updates the cursor.
+- Render the reference controls before the prompt editor in script order (while preserving prompt-above-references visual order via Streamlit containers/placeholders), and pass the current cursor/pending mentions down through component `data`.
 - Keep model-switch persistence: uploader `help`/caption may change with the model, but uploader `key`, `type`, `accept_multiple_files`, and `max_upload_size` stay constant.
 - Add the model-aware reference caption using `spec.label` and `spec.max_reference_images`; preserve the Midjourney note when `spec.references_in_prompt` is true.
 

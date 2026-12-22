@@ -19,6 +19,51 @@ for path in (SRC_DIR, PROJECT_ROOT):
 TEST_APP_PASSWORD = "test-app-password"
 
 
+def set_image_prompt(
+    at,
+    value: str,
+    cursor: tuple[int, int] | None = None,
+) -> None:
+    """Set canonical Image Generation prompt state and optional saved caret."""
+    at.session_state["image_gen_prompt"] = value
+    if cursor is None:
+        cursor = (len(value), len(value))
+    at.session_state["ig_prompt_cursor"] = {"start": cursor[0], "end": cursor[1]}
+    if "ig_pending_mentions" in at.session_state:
+        at.session_state["ig_pending_mentions"] = []
+
+
+def apply_pending_mentions(at) -> None:
+    """Simulate the prompt editor's client-side pending mention insertion in AppTest."""
+    from canvas_copilot.modes import prompt_mentions as pm
+
+    try:
+        pending = list(at.session_state["ig_pending_mentions"])
+    except KeyError:
+        return
+    if not pending:
+        return
+    prompt = (
+        at.session_state["image_gen_prompt"]
+        if "image_gen_prompt" in at.session_state
+        else ""
+    )
+    try:
+        cursor = at.session_state["ig_prompt_cursor"]
+    except KeyError:
+        cursor = None
+    selection = None
+    if isinstance(cursor, dict):
+        selection = (cursor.get("start"), cursor.get("end"))
+    for name in pending:
+        prompt, caret = pm.insert_mention(prompt, name, selection)
+        selection = (caret, caret)
+    at.session_state["image_gen_prompt"] = prompt
+    if selection is not None:
+        at.session_state["ig_prompt_cursor"] = {"start": selection[0], "end": selection[1]}
+    at.session_state["ig_pending_mentions"] = []
+
+
 def login_app(at) -> None:
     """Unlock the password gate on an AppTest app that has already run once."""
     at.text_input(key="auth_password").input(TEST_APP_PASSWORD)
