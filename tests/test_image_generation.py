@@ -463,6 +463,216 @@ class TestImageGenerationReferencePersistence:
         assert at.session_state["last_images"] == [PNG_1X1]
 
 
+class TestImagePromptMentionsUI:
+    """Unified composer auto-inserts and inserts @filename mention tokens."""
+
+    APP_PATH = Path(__file__).resolve().parents[1] / "src" / "canvas_copilot" / "app.py"
+
+    def _open_app(self, monkeypatch):
+        from streamlit.testing.v1 import AppTest
+
+        monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
+        monkeypatch.setenv("APP_PASSWORD", TEST_APP_PASSWORD)
+        at = AppTest.from_file(str(self.APP_PATH))
+        at.run(timeout=15)
+        login_app(at)
+        return at
+
+    def test_uploading_reference_auto_inserts_mention_at_end_of_prompt(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        at.text_area(key="image_gen_prompt").set_value("change the character in this image").run(timeout=15)
+        at.file_uploader[0].upload("anime_chara.png", PNG_1X1, "image/png").run(timeout=15)
+        assert at.text_area(key="image_gen_prompt").value == (
+            "change the character in this image @anime_chara.png"
+        )
+
+    def test_multiple_uploads_auto_insert_in_upload_order(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        at.text_area(key="image_gen_prompt").set_value("use").run(timeout=15)
+        at.file_uploader[0].set_value([
+            ("anime_chara.png", PNG_1X1, "image/png"),
+            ("character_ref.png", PNG_1X1, "image/png"),
+        ]).run(timeout=15)
+        assert at.text_area(key="image_gen_prompt").value == (
+            "use @anime_chara.png @character_ref.png"
+        )
+
+    def test_mention_chip_appends_and_disables_when_present(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        at.text_area(key="image_gen_prompt").set_value("a quiet harbor").run(timeout=15)
+        chip = next(button for button in at.button if button.label == "@reference.png")
+        assert not chip.proto.disabled
+        chip.click().run(timeout=15)
+        assert at.text_area(key="image_gen_prompt").value == "a quiet harbor @reference.png"
+        chip = next(button for button in at.button if button.label == "@reference.png")
+        assert chip.proto.disabled
+
+    def test_model_switch_keeps_mentions_without_duplicating(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        at.text_area(key="image_gen_prompt").set_value("Describe").run(timeout=15)
+        at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        assert at.text_area(key="image_gen_prompt").value == "Describe @reference.png"
+        for model_id in ("gemini-nano-banana-2.1", "gpt-image-2.6-sunburst"):
+            at.selectbox(key="ig_model_id").set_value(model_id).run(timeout=15)
+            assert [file.name for file in at.file_uploader[0].value] == ["reference.png"]
+            assert at.text_area(key="image_gen_prompt").value == "Describe @reference.png"
+
+    def test_handoff_image_does_not_auto_insert_but_chip_inserts(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        at.text_area(key="image_gen_prompt").set_value("EDIT PROMPT").run(timeout=15)
+        at.session_state["handoff_image"] = {
+            "bytes": PNG_1X1, "mime": "image/png", "name": "source.png",
+        }
+        at.run(timeout=15)
+        assert at.text_area(key="image_gen_prompt").value == "EDIT PROMPT"
+        chip = next(button for button in at.button if button.label == "@source.png")
+        chip.click().run(timeout=15)
+        assert at.text_area(key="image_gen_prompt").value == "EDIT PROMPT @source.png"
+
+
+class TestImagePromptMentionGeneration:
+    """Mention validation and positional resolution before calling Evolink."""
+
+    APP_PATH = Path(__file__).resolve().parents[1] / "src" / "canvas_copilot" / "app.py"
+
+    def _open_app(self, monkeypatch):
+        from streamlit.testing.v1 import AppTest
+
+        monkeypatch.setenv("EVOLINK_API_KEY", "test-key")
+        monkeypatch.setenv("APP_PASSWORD", TEST_APP_PASSWORD)
+        at = AppTest.from_file(str(self.APP_PATH))
+        at.run(timeout=15)
+        login_app(at)
+        return at
+
+    def _install_fake_generation(self, monkeypatch):
+        uploads: list[dict] = []
+        payloads: list[dict] = []
+        completed = {
+            "id": "task-1",
+            "status": "completed",
+            "progress": 100,
+            "results": ["https://files.example/one.png"],
+        }
+
+        def fake_upload(api_key, image_bytes, image_mime, file_name=None):
+            uploads.append({"name": file_name, "mime": image_mime, "bytes": image_bytes})
+            return f"https://files.evolink.ai/{file_name}"
+
+        def fake_create(api_key, payload):
+            payloads.append(payload)
+            return {"id": "task-1", "status": "pending"}
+
+        monkeypatch.setattr(ev, "upload_image", fake_upload)
+        monkeypatch.setattr(ev, "create_generation_task", fake_create)
+        monkeypatch.setattr(ev, "poll_task", lambda fetch_task, task_id, **kwargs: completed)
+        monkeypatch.setattr(ev, "download_image", lambda url: PNG_1X1)
+        fake_ctx = providers.ProviderContext(api_key="test-key", client=SimpleNamespace())
+        monkeypatch.setattr(providers, "build_context", lambda api_key: fake_ctx)
+        return uploads, payloads
+
+    def test_unmatched_mention_blocks_generation_with_warning(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        uploads, payloads = self._install_fake_generation(monkeypatch)
+        at.text_area(key="image_gen_prompt").set_value("use @ghost.png").run(timeout=15)
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+        assert any("@ghost.png" in warning.value for warning in at.warning)
+        assert uploads == [] and payloads == []
+        assert "last_images" not in at.session_state
+
+    def test_removing_upload_blocks_leftover_mention(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        uploads, payloads = self._install_fake_generation(monkeypatch)
+        at.file_uploader[0].upload("reference.png", PNG_1X1, "image/png").run(timeout=15)
+        at.file_uploader[0].clear().run(timeout=15)
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+        assert any("@reference.png" in warning.value for warning in at.warning)
+        assert uploads == [] and payloads == []
+
+    def test_resolved_prompt_is_sent_and_stored_after_model_switch(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        uploads, payloads = self._install_fake_generation(monkeypatch)
+        at.file_uploader[0].set_value([
+            ("anime_chara.png", PNG_1X1, "image/png"),
+            ("character_ref.png", PNG_1X1, "image/png"),
+        ]).run(timeout=15)
+        at.text_area(key="image_gen_prompt").set_value(
+            "change @anime_chara.png using @character_ref.png and keep @anime_chara.png"
+        ).run(timeout=15)
+        at.selectbox(key="ig_model_id").set_value("gemini-nano-banana-2.1").run(timeout=15)
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+        assert [upload["name"] for upload in uploads] == ["anime_chara.png", "character_ref.png"]
+        assert payloads[0]["prompt"] == (
+            "change reference image 1 (anime_chara.png) using reference image 2 (character_ref.png) "
+            "and keep reference image 1 (anime_chara.png)"
+        )
+        assert payloads[0]["image_urls"] == [
+            "https://files.evolink.ai/anime_chara.png",
+            "https://files.evolink.ai/character_ref.png",
+        ]
+        assert at.session_state["last_prompt"] == payloads[0]["prompt"]
+
+    def test_handoff_is_reference_one_before_uploads(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        uploads, payloads = self._install_fake_generation(monkeypatch)
+        at.session_state["handoff_image"] = {
+            "bytes": PNG_1X1, "mime": "image/png", "name": "source.png",
+        }
+        at.run(timeout=15)
+        at.file_uploader[0].upload("ref.png", PNG_1X1, "image/png").run(timeout=15)
+        at.text_area(key="image_gen_prompt").set_value(
+            "compare @source.png with @ref.png"
+        ).run(timeout=15)
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+        assert [upload["name"] for upload in uploads] == ["source.png", "ref.png"]
+        assert payloads[0]["prompt"] == (
+            "compare reference image 1 (source.png) with reference image 2 (ref.png)"
+        )
+        assert payloads[0]["image_urls"] == [
+            "https://files.evolink.ai/source.png",
+            "https://files.evolink.ai/ref.png",
+        ]
+
+    def test_midjourney_budget_uses_resolved_prompt(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        uploads, payloads = self._install_fake_generation(monkeypatch)
+        at.file_uploader[0].upload("ref.png", PNG_1X1, "image/png").run(timeout=15)
+        at.text_area(key="image_gen_prompt").set_value(" ".join(["@ref.png"] * 100)).run(timeout=15)
+        at.selectbox(key="ig_model_id").set_value("mj-v8.2").run(timeout=15)
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+        assert any("2048" in error.value for error in at.error)
+        assert payloads == []
+
+    def test_removing_unusual_filenames_blocks_leftover_mentions(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        uploads, payloads = self._install_fake_generation(monkeypatch)
+        at.file_uploader[0].set_value([
+            ("my photo (1).png", PNG_1X1, "image/png"),
+            ("写真.png", PNG_1X1, "image/png"),
+        ]).run(timeout=15)
+        at.file_uploader[0].clear().run(timeout=15)
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+        warning = " ".join(warning.value for warning in at.warning)
+        assert "@my photo (1).png" in warning
+        assert "@写真.png" in warning
+        assert uploads == [] and payloads == []
+
+    def test_removed_handoff_with_spaces_blocks_leftover_mention(self, monkeypatch) -> None:
+        at = self._open_app(monkeypatch)
+        uploads, payloads = self._install_fake_generation(monkeypatch)
+        at.session_state["handoff_image"] = {
+            "bytes": PNG_1X1, "mime": "image/png", "name": "my source (1).png",
+        }
+        at.run(timeout=15)
+        at.text_area(key="image_gen_prompt").set_value("EDIT @my source (1).png").run(timeout=15)
+        next(button for button in at.button if button.label == "Remove attached image").click().run(timeout=15)
+        assert at.text_area(key="image_gen_prompt").value == "EDIT @my source (1).png"
+        next(button for button in at.button if button.label == "Generate").click().run(timeout=15)
+        assert any("@my source (1).png" in warning.value for warning in at.warning)
+        assert uploads == [] and payloads == []
+
+
 class TestEvolinkGenerateFlow:
     """Evolink end-to-end flow via streamlit.testing — fake task API, no network."""
 

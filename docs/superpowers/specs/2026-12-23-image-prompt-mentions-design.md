@@ -115,7 +115,7 @@ def mention_token(name: str) -> str
 def contains_mention(prompt: str, name: str) -> bool
 def append_mention(prompt: str, name: str) -> str
 def append_new_mentions(prompt: str, names: Sequence[str]) -> str
-def missing_mentions(prompt: str, names: Sequence[str]) -> list[str]
+def missing_mentions(prompt: str, names: Sequence[str], known_names: Sequence[str] = ()) -> list[str]
 def resolve_mentions(prompt: str, names: Sequence[str]) -> str
 ```
 
@@ -125,13 +125,13 @@ Behavior contracts:
 - `contains_mention(prompt, name)` returns whether a boundary-valid, case-insensitive `@name` mention occurs in `prompt`.
 - `append_mention(prompt, name)` returns `prompt` unchanged when the mention already exists; otherwise appends the token to the end separated by one space (`prompt.rstrip() + " " + token`), or returns just the token when `prompt.strip()` is empty.
 - `append_new_mentions(prompt, names)` applies `append_mention` for each name in order.
-- `missing_mentions(prompt, names)` returns unique unmatched mentions including the `@` prefix, in first-appearance order, preserving the first spelling. Known attached names are excluded case-insensitively.
-- `resolve_mentions(prompt, names)` replaces all known mentions in one pass with `reference image N (name)` using the first index for duplicate names; unknown tokens and all other text stay intact.
+- `missing_mentions(prompt, names, known_names=())` returns unique unmatched mentions including the `@` prefix, in first-appearance order, preserving the first spelling. Known attached names are excluded case-insensitively. `known_names` are filenames previously attached in the composer session; mentions of those still in the prompt count as missing once they are no longer in `names`, covering filenames with spaces, punctuation, and non-ASCII characters that the generic unknown-token regex cannot parse.
+- `resolve_mentions(prompt, names)` replaces all known mentions in one pass with `reference image N (name)` using the first index for duplicate names; unknown tokens and all other text stay intact. Each canonical filename uses its own named capture group so Unicode case-insensitive matches (for example `İ`/`ı`) resolve to the matched branch without re-deriving a casefold key.
 
 ### View and state changes: `src/canvas_copilot/modes/image_views.py`
 
 - Replace `_render_prompt_card` + `_render_reference_card` with one composer card; keep the existing widget keys `image_gen_prompt` and `image_gen_reference_files`.
-- Add callback `_on_reference_upload_change()` on the uploader. It reads the keyed uploader value, compares `UploadedFile.file_id`s against `st.session_state["ig_reference_synced_ids"]`, appends mentions for newly seen files in order, and stores the current file-id list back. Removals simply shrink the stored list so re-uploading a file counts as new again (duplicate protection still comes from `append_mention`).
+- Add callback `_on_reference_upload_change()` on the uploader. It reads the keyed uploader value, compares `UploadedFile.file_id`s against `st.session_state["ig_reference_synced_ids"]`, appends mentions for newly seen files in order, and stores the current file-id list back. Removals simply shrink the stored list so re-uploading a file counts as new again (duplicate protection still comes from `append_mention`). Uploaded and handed-off filenames are also recorded in `st.session_state["ig_reference_known_names"]` so removal validation works for every valid filename, including spaces and non-ASCII characters.
 - Add callback `_insert_mention(name: str)` used by each `@filename` button; it sets `st.session_state["image_gen_prompt"] = append_mention(current_prompt, name)`.
 - Render the reference controls before the prompt `text_area` in script order (while preserving prompt-above-references visual order via Streamlit containers/placeholders) so callbacks update `image_gen_prompt` before the text area is instantiated.
 - Keep model-switch persistence: uploader `help`/caption may change with the model, but uploader `key`, `type`, `accept_multiple_files`, and `max_upload_size` stay constant.
@@ -142,7 +142,7 @@ Behavior contracts:
 After collecting `input_records` and validating reference count:
 
 1. `names = [record["name"] for record in input_records]`
-2. Check `missing_mentions(cleaned_prompt, names)` and stop with the warning above if non-empty.
+2. Check `missing_mentions(cleaned_prompt, names, st.session_state.get("ig_reference_known_names", []))` and stop with the warning above if non-empty.
 3. `resolved_prompt = resolve_mentions(cleaned_prompt, names)`
 4. Pass `resolved_prompt` to `ig.generate_images(...)`.
 5. Store `st.session_state["last_prompt"] = resolved_prompt`.
