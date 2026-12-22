@@ -8,16 +8,62 @@ Keeping the view separate makes the generation logic testable without Streamlit.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 
 import streamlit as st
 
 from canvas_copilot import ui
 from canvas_copilot.core import model_registry as mr
 from canvas_copilot.modes import image_generation as ig
+from canvas_copilot.modes import prompt_mentions as pm
 
 logger = ig.logger
 
 MJ_ASPECT_OPTIONS = ig.MJ_ASPECT_OPTIONS
+
+
+def _remember_reference_names(names: Sequence[str]) -> None:
+    """Track composer-seen filenames so removed mentions stay validatable."""
+    known = st.session_state.setdefault("ig_reference_known_names", [])
+    seen = {name.casefold() for name in known}
+    for name in names:
+        if not name:
+            continue
+        key = name.casefold()
+        if key not in seen:
+            known.append(name)
+            seen.add(key)
+
+
+def _insert_mention(name: str) -> None:
+    """Append one reference mention to the prompt from a chip button callback."""
+    prompt = st.session_state.get("image_gen_prompt", "")
+    st.session_state["image_gen_prompt"] = pm.append_mention(prompt, name)
+
+
+def _on_reference_upload_change() -> None:
+    """Auto-insert mentions only for newly uploaded reference files."""
+    files = st.session_state.get("image_gen_reference_files") or []
+    _remember_reference_names([file.name for file in files])
+    previous_ids = set(st.session_state.get("ig_reference_synced_ids", []))
+    new_names = [file.name for file in files if file.file_id not in previous_ids]
+    if new_names:
+        prompt = st.session_state.get("image_gen_prompt", "")
+        st.session_state["image_gen_prompt"] = pm.append_new_mentions(prompt, new_names)
+    st.session_state["ig_reference_synced_ids"] = [file.file_id for file in files]
+
+
+def _render_mention_button(name: str, key: str) -> None:
+    prompt = st.session_state.get("image_gen_prompt", "")
+    st.button(
+        pm.mention_token(name),
+        key=key,
+        on_click=_insert_mention,
+        args=(name,),
+        disabled=pm.contains_mention(prompt, name),
+        help="Append this reference mention to the prompt.",
+        width="stretch",
+    )
 
 
 def _render_reference_previews(reference_files) -> None:
@@ -25,68 +71,100 @@ def _render_reference_previews(reference_files) -> None:
         return
     for start in range(0, len(reference_files), 3):
         columns = st.columns(3, gap="small")
-        for column, file in zip(columns, reference_files[start : start + 3]):
+        for column, index, file in zip(
+            columns, range(start, start + 3), reference_files[start : start + 3]
+        ):
             with column:
                 st.image(file, caption=file.name, width="stretch")
+                _render_mention_button(file.name, key=f"ig_insert_mention_{index}")
 
 
-def _render_prompt_card() -> None:
-    with st.container(border=True):
-        ui.section(
-            "Prompt",
-            "Describe the image you want. Concrete nouns and a clear light direction beat adjective piles.",
-        )
-        st.text_area(
-            "Prompt",
-            key="image_gen_prompt",
-            placeholder="A quiet harbor at dawn, fishing boats resting on glassy water…",
-            height=220,
-            label_visibility="collapsed",
-        )
-
-
-def _render_reference_card(spec) -> list:
+def _render_reference_section(spec) -> tuple[list, bool]:
     reference_help = (
         f"Attach up to {spec.max_reference_images} reference images (PNG, JPEG, or WEBP, "
         "under 50MB each). The model uses them as style, subject, or composition references."
+    )
+    caption = (
+        f"Reference images (optional) — drop files here or browse. {spec.label} accepts up to "
+        f"{spec.max_reference_images} reference images (PNG, JPEG, or WEBP, under 50MB each)."
     )
     if spec.references_in_prompt:
         reference_help += (
             " Their URLs are added at the start of your prompt (Midjourney's native image-to-image)."
         )
+        caption += " Their URLs are added to the start of your prompt."
 
-    with st.container(border=True):
-        ui.section("Reference images", "Optional. Attach references for style, subject, or composition.")
-        # Stable key: an unkeyed uploader's identity includes its parameters,
-        # and the model-specific help text changes when the model changes —
-        # which would reset the widget and drop the uploaded references.
-        reference_files = st.file_uploader(
-            "Reference images",
-            type=["png", "jpg", "jpeg", "webp"],
-            accept_multiple_files=True,
-            key="image_gen_reference_files",
-            help=reference_help,
-            label_visibility="collapsed",
+    st.caption(caption)
+    # Stable key: model-specific help text changes when the model changes, so
+    # an unkeyed uploader would reset and drop the uploaded references.
+    reference_files = st.file_uploader(
+        "Reference images",
+        type=["png", "jpg", "jpeg", "webp"],
+        accept_multiple_files=True,
+        key="image_gen_reference_files",
+        help=reference_help,
+        label_visibility="collapsed",
+        on_change=_on_reference_upload_change,
+    )
+    _remember_reference_names([file.name for file in reference_files or []])
+    _render_reference_previews(reference_files)
+
+    # Image handed off from Prompt Generation ("Use in Image Generation").
+    # Streamlit's uploader can't be pre-filled, so the image travels via
+    # session state and stays attached until removed or replaced.
+    if st.session_state.get("pending_handoff_image"):
+        st.session_state["handoff_image"] = st.session_state.pop("pending_handoff_image")
+    remove_handoff = False
+    handoff_image = st.session_state.get("handoff_image")
+    if handoff_image:
+        _remember_reference_names([handoff_image["name"]])
+        st.divider()
+        st.image(
+            handoff_image["bytes"],
+            caption=f"{handoff_image['name']} · attached from Prompt Generation",
+            width="stretch",
         )
-        _render_reference_previews(reference_files)
-
-        # Image handed off from Prompt Generation ("Use in Image Generation").
-        # Streamlit's uploader can't be pre-filled, so the image travels via
-        # session state and stays attached until removed or replaced.
-        if st.session_state.get("pending_handoff_image"):
-            st.session_state["handoff_image"] = st.session_state.pop("pending_handoff_image")
-        handoff_image = st.session_state.get("handoff_image")
-        if handoff_image:
-            st.divider()
-            st.image(
-                handoff_image["bytes"],
-                caption=f"{handoff_image['name']} · attached from Prompt Generation",
+        mention_column, remove_column = st.columns(2, gap="small")
+        with mention_column:
+            _render_mention_button(handoff_image["name"], key="ig_insert_handoff_mention")
+        with remove_column:
+            if st.button(
+                "Remove attached image",
+                key="ig_remove_handoff_image",
+                icon=":material/close:",
                 width="stretch",
-            )
-            if st.button("Remove attached image", icon=":material/close:"):
+            ):
                 st.session_state.pop("handoff_image", None)
-                st.rerun()
+                remove_handoff = True
 
+    return reference_files, remove_handoff
+
+
+def _render_prompt_composer(spec) -> list:
+    """Render the prompt textarea and integrated reference drop zone in one card."""
+    with st.container(border=True):
+        ui.section(
+            "Prompt",
+            "Describe the image you want. Type @filename to point at a specific reference image.",
+        )
+        # Populate the lower reference slot first so widget callbacks can update
+        # `image_gen_prompt` before the prompt textarea is instantiated.
+        prompt_slot = st.container()
+        reference_slot = st.container()
+        with reference_slot:
+            reference_files, remove_handoff = _render_reference_section(spec)
+        with prompt_slot:
+            st.text_area(
+                "Prompt",
+                key="image_gen_prompt",
+                placeholder="A quiet harbor at dawn, fishing boats resting on glassy water…",
+                height=220,
+                label_visibility="collapsed",
+            )
+        # Rerun only after the prompt textarea rendered this pass, otherwise
+        # Streamlit drops its widget state when the run stops early.
+        if remove_handoff:
+            st.rerun()
     return reference_files
 
 
@@ -235,6 +313,18 @@ def _generate(
         st.warning(too_many)
         return
 
+    names = [record["name"] for record in input_records]
+    known_names = st.session_state.get("ig_reference_known_names", [])
+    missing = pm.missing_mentions(cleaned_prompt, names, known_names)
+    if missing:
+        st.warning(
+            f"Prompt references {', '.join(missing)} but no attached reference image matches. "
+            "Attach the matching image or remove the mention before generating."
+        )
+        return
+
+    resolved_prompt = pm.resolve_mentions(cleaned_prompt, names)
+
     try:
         start_time = time.perf_counter()
         logger.info(
@@ -249,7 +339,7 @@ def _generate(
             generated_images = ig.generate_images(
                 ctx.api_key,
                 spec,
-                cleaned_prompt,
+                resolved_prompt,
                 input_records,
                 size=settings["size"],
                 quality=settings["quality"],
@@ -269,7 +359,7 @@ def _generate(
             time.perf_counter() - start_time,
         )
         st.session_state["last_images"] = generated_images
-        st.session_state["last_prompt"] = cleaned_prompt
+        st.session_state["last_prompt"] = resolved_prompt
         st.session_state["last_format"] = output_format
         st.toast(
             f"{len(generated_images)} image(s) ready",
@@ -339,8 +429,7 @@ def render_mode(ctx) -> None:
     spec_for_refs = mr.EVOLINK_MODELS.get(current_id, next(iter(mr.EVOLINK_MODELS.values())))
 
     with left:
-        _render_prompt_card()
-        reference_files = _render_reference_card(spec_for_refs)
+        reference_files = _render_prompt_composer(spec_for_refs)
 
     with right:
         settings = _render_settings()

@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from canvas_copilot.modes import prompt_mentions as pm
+
+
+class TestMentionToken:
+    def test_formats_at_filename(self) -> None:
+        assert pm.mention_token("anime_chara.png") == "@anime_chara.png"
+
+
+class TestContainsMention:
+    def test_matches_case_insensitively(self) -> None:
+        assert pm.contains_mention("use @ANIME_CHARA.PNG here", "anime_chara.png")
+
+    def test_supports_spaces_and_regex_characters_in_filenames(self) -> None:
+        name = "my photo (1).png"
+        assert pm.contains_mention("use @my photo (1).png here", name)
+
+    def test_requires_boundaries(self) -> None:
+        assert not pm.contains_mention("email me at name@ref.png", "ref.png")
+        assert not pm.contains_mention("@ref.png.backup", "ref.png")
+        assert pm.contains_mention("use @ref.png. done", "ref.png")
+
+
+class TestAppendMention:
+    def test_appends_to_non_empty_prompt(self) -> None:
+        assert pm.append_mention("a quiet harbor", "ref.png") == "a quiet harbor @ref.png"
+
+    def test_empty_prompt_gets_only_token(self) -> None:
+        assert pm.append_mention("   ", "ref.png") == "@ref.png"
+
+    def test_does_not_duplicate_existing_mention_case_insensitively(self) -> None:
+        prompt = "use @Ref.PNG here"
+        assert pm.append_mention(prompt, "ref.png") == prompt
+
+    def test_appends_only_missing_tokens_in_order(self) -> None:
+        prompt = "use @one.png"
+        assert pm.append_new_mentions(prompt, ["one.png", "two.png"]) == "use @one.png @two.png"
+
+
+class TestMissingMentions:
+    def test_lists_unique_unmatched_tokens_in_first_appearance_order(self) -> None:
+        prompt = "use @ghost.png and @missing.jpg and @ghost.png"
+        assert pm.missing_mentions(prompt, ["real.png"]) == ["@ghost.png", "@missing.jpg"]
+
+    def test_known_mentions_are_not_missing(self) -> None:
+        assert pm.missing_mentions("use @Real.PNG and @other.png", ["real.png"]) == ["@other.png"]
+
+    def test_ignores_plain_handles_and_emails(self) -> None:
+        prompt = "ping @handle or name@domain.com about @ref.png"
+        assert pm.missing_mentions(prompt, ["ref.png"]) == []
+
+    def test_detects_unknown_longer_name_that_starts_with_known_name(self) -> None:
+        assert pm.missing_mentions("use @ref.png.bak", ["ref.png"]) == ["@ref.png.bak"]
+
+    def test_previously_attached_names_are_missing_when_not_current(self) -> None:
+        prompt = "use @my photo (1).png and @café.png and @写真.png"
+        assert pm.missing_mentions(
+            prompt, [], ["my photo (1).png", "café.png", "写真.png"]
+        ) == ["@my photo (1).png", "@café.png", "@写真.png"]
+
+    def test_current_attached_names_are_not_missing_registry_mentions(self) -> None:
+        assert pm.missing_mentions(
+            "use @my photo (1).png", ["my photo (1).png"], ["my photo (1).png"]
+        ) == []
+
+
+class TestResolveMentions:
+    def test_resolves_every_mention_to_positional_reference(self) -> None:
+        prompt = (
+            "change the character in this anime character image @anime_chara.png "
+            "with this chisato character in the character sheet reference @character_ref.png. "
+            "follow the same style as the character image @anime_chara.png"
+        )
+        assert pm.resolve_mentions(prompt, ["anime_chara.png", "character_ref.png"]) == (
+            "change the character in this anime character image "
+            "reference image 1 (anime_chara.png) with this chisato character in the "
+            "character sheet reference reference image 2 (character_ref.png). "
+            "follow the same style as the character image reference image 1 (anime_chara.png)"
+        )
+
+    def test_uses_canonical_filename_casing_and_keeps_sentence_period(self) -> None:
+        assert pm.resolve_mentions("use @REF.PNG.", ["ref.png"]) == "use reference image 1 (ref.png)."
+
+    def test_longest_matching_filename_wins(self) -> None:
+        assert pm.resolve_mentions(
+            "use @image.png.bak", ["image.png", "image.png.bak"]
+        ) == "use reference image 2 (image.png.bak)"
+
+    def test_supports_spaces_and_regex_metacharacters(self) -> None:
+        name = "my photo (1).png"
+        assert pm.resolve_mentions(f"use @{name}", [name]) == (
+            "use reference image 1 (my photo (1).png)"
+        )
+
+    def test_duplicate_names_map_to_first_reference(self) -> None:
+        assert pm.resolve_mentions("use @ref.png", ["ref.png", "ref.png"]) == (
+            "use reference image 1 (ref.png)"
+        )
+
+    def test_unknown_tokens_and_non_mentions_stay_intact(self) -> None:
+        prompt = "email name@ref.png, keep @ghost.png, and @handle"
+        assert pm.resolve_mentions(prompt, ["ref.png"]) == prompt
+
+    def test_unicode_case_variants_resolve_without_crashing(self) -> None:
+        assert pm.resolve_mentions("use @img.png", ["İMG.png"]) == (
+            "use reference image 1 (İMG.png)"
+        )
+        assert pm.resolve_mentions("use @İMG.png", ["img.png"]) == (
+            "use reference image 1 (img.png)"
+        )
+        assert pm.contains_mention("use @img.png", "İMG.png")
+        assert pm.missing_mentions("use @img.png", ["İMG.png"]) == []
+        assert pm.missing_mentions("use @İMG.png", ["img.png"]) == []
